@@ -23,6 +23,9 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es/1.0.0/).
 ### Corregido
 - **OBS en desarrollo** — `/obs/` y su `auth_request` ya no usan `127.0.0.1` fijo: salen de `WARDNODE_GRAFANA_URL` y `WN_CONSOLE_URL` (en el VPS no cambia nada; en dev apuntan a `wardnode-grafana:3000` y `console:5000`). Antes, en dev, la consola esperaba a Grafana indefinidamente.
 - **Alloy en desarrollo** — monta `docker.sock` (como en el VPS) para descubrir el contenedor proxy y leer los logs de ModSecurity.
+- **Validación de «Config extra de Nginx»** — `nginx -t` fallaba con cualquier config válida si no corría como root (intentaba abrir `/run/nginx.pid` y crear `/var/lib/nginx/*`). Ahora el pid, el log de errores y las rutas temporales van al directorio de prueba, y el error muestra la línea `[emerg]` con la causa real.
+- **Tests herméticos** — backups y archivos de log usan un directorio temporal en vez de `/app/data`; la suite pasa sin root, como en GitHub Actions.
+- **Dependencias de desarrollo** — se agrega `pyyaml`, que usaban los tests de dashboards de OBS sin estar declarado.
 
 ### Eliminado
 - Rutas `POST /modules/obs/activate`, `/modules/ddos/activate` y `/modules/ddos/deactivate`; la consola ya no ejecuta `docker compose`. El botón «Reiniciar servicios» de OBS usa `POST /modules/obs/restart`, que solo arranca contenedores existentes.
