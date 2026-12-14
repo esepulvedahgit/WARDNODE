@@ -1,7 +1,7 @@
 # Stage 1: compile ngx_http_geoip2_module against the exact installed nginx version.
 # Pin reproducible: libmodsecurity 3.0.15 + OWASP CRS 4.26.0 (publicado 2026-05-20).
 # Para actualizar a futuro: bump de este tag (ver hub.docker.com/r/owasp/modsecurity-crs/tags).
-FROM owasp/modsecurity-crs:4.26.0-nginx-202605200705 AS builder
+FROM owasp/modsecurity-crs:4-nginx-202612100312 AS builder
 
 USER root
 
@@ -26,7 +26,7 @@ RUN apt-get update \
 # Stage 2: final image — copy only the compiled .so, install runtime dep, patch template.
 # Pin reproducible: libmodsecurity 3.0.15 + OWASP CRS 4.26.0 (publicado 2026-05-20).
 # Para actualizar a futuro: bump de este tag (ver hub.docker.com/r/owasp/modsecurity-crs/tags).
-FROM owasp/modsecurity-crs:4.26.0-nginx-202605200705
+FROM owasp/modsecurity-crs:4-nginx-202612100312
 
 USER root
 
