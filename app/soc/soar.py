@@ -21,6 +21,7 @@ decisiones de CrowdSec como origen SOC y cumple el regex ^[\\w\\-]{1,64}$.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 import ipaddress
@@ -38,7 +39,6 @@ log = logging.getLogger(__name__)
 SOAR_BLOCK_LOOKBACK = timedelta(hours=6)
 
 # Regex para validar la duración del ban CrowdSec (mismo que en ddos/routes.py)
-import re
 _DURATION_RE = re.compile(r"^\d+[smhd]$")
 _REASON_RE = re.compile(r"^[\w\-]{1,64}$")
 

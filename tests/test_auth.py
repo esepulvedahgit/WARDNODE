@@ -116,7 +116,7 @@ def test_admin_can_delete_operator(client, login_as, user_factory):
 
 def test_admin_cannot_delete_admin(client, login_as, user_factory):
     """Admin no puede eliminar otra cuenta de administrador."""
-    admin = login_as(ROLE_ADMIN)
+    login_as(ROLE_ADMIN)
     other_admin = user_factory(email="admin2@example.com", role=ROLE_ADMIN)
     other_id = other_admin.id
 

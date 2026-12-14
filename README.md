@@ -81,7 +81,7 @@ El script instala Docker si no está presente, clona el repositorio en `/opt/war
 | psycopg | 3.1 | Driver PostgreSQL |
 | ![Redis](https://img.shields.io/badge/-Redis-DC382D?style=flat-square&logo=redis&logoColor=white) | 7-alpine | Storage compartido Flask-Limiter (producción multi-worker) |
 
-### Observabilidad (perfil `obs`)
+### Observabilidad (arranca con el stack)
 | Tecnología | Versión | Rol |
 |---|---|---|
 | ![Grafana](https://img.shields.io/badge/-Grafana-F46800?style=flat-square&logo=grafana&logoColor=white) | 11.5 | Dashboards |
@@ -129,8 +129,10 @@ WardNode separa completamente el plano de gestión del plano de tráfico:
 │  └──────────────────┘                                               │
 └──────────────────────────────────────────────────────────────────────┘
 
-Perfil OBS (opcional):
+OBS (arranca con el stack):
   Alloy ──► Loki (logs) + Prometheus (métricas) ──► Grafana :3000
+CrowdSec (arranca con el stack):
+  crowdsec (LAPI 127.0.0.1:9080) ──► crowdsec-bouncer (nftables)
 ```
 
 ### Workers en segundo plano
@@ -367,7 +369,7 @@ UFW → kernel → /var/log/kern.log          ← Alloy lee aquí (fuente primar
 ```
 
 ### WardNode OBS — Observabilidad
-Stack Grafana activado con `--profile obs`. Colección (Alloy + Loki + Prometheus + nginx-exporter) siempre activa; Grafana solo con el perfil. 5 dashboards provisionados automáticamente:
+Todo el stack (Alloy + Loki + Prometheus + nginx-exporter + Grafana) arranca con el despliegue; no se activa desde el panel. 5 dashboards provisionados automáticamente:
 
 | Dashboard | Datasource | Descripción |
 |---|---|---|
@@ -417,15 +419,13 @@ Ir a `http://localhost:5000/auth/setup` para crear el primer admin.
 
 ```bash
 cp .env.example .env
+# Levanta todo: consola, proxy, db, OBS (incluye Grafana) y CrowdSec
 docker compose up --build
-
-# Con stack de observabilidad:
-docker compose --profile obs up --build
 ```
 
 - Consola: `http://localhost:5000`
 - Proxy WAF: `http://localhost` / `https://localhost`
-- Grafana (perfil obs): `http://localhost:3000`
+- Grafana: `http://localhost:3000`
 
 ### Producción / VPS — Deploy de un click
 
@@ -468,7 +468,7 @@ sudo bash /opt/wardnode/quick-deploy.sh
 | 3 | Configurar TLS desde la interfaz web (instrucciones en el primer inicio de sesión) |
 | 4 | Cuando el dominio cargue por HTTPS, editar `.env.prod` → `SESSION_COOKIE_SECURE=true` y `docker compose -f docker-compose.vps.yml restart console` |
 
-Los módulos **WF (UFW)** y **CrowdSec** se instalan desde el panel `/modules/` vía SSH con la llave del admin — no requieren acción en este punto.
+OBS (Grafana) y CrowdSec ya quedan corriendo tras el deploy. Solo el módulo **WF (UFW)** se instala desde el panel `/modules/` vía SSH con la llave del admin — no requiere acción en este punto.
 
 > **`WARDNODE_SECRET_KEY`** cifra todos los secretos almacenados en BD (SMTP, MaxMind, claves LLM, TOTP). Los backups **nunca** la incluyen. Guárdala fuera del servidor; sin ella los secretos cifrados son irrecuperables.
 
@@ -491,9 +491,9 @@ bash scripts/build-prod.sh
 bash deploy-vps.sh
 ```
 
-`deploy-vps.sh` verifica que todas las variables obligatorias estén definidas antes de arrancar, crea el symlink `.env → .env.prod` para comandos manuales, y levanta: **console, docker-proxy, proxy, db, redis, alloy, loki, prometheus, nginx-exporter**.
+`deploy-vps.sh` verifica que todas las variables obligatorias estén definidas antes de arrancar (y genera `WARDNODE_DDOS_BOUNCER_KEY` si falta), crea el symlink `.env → .env.prod` para comandos manuales, y levanta el stack completo: **console, docker-proxy, proxy, db, redis, alloy, loki, prometheus, nginx-exporter, grafana, crowdsec, crowdsec-bouncer**. Al final reconcilia la bouncer key en el LAPI de CrowdSec.
 
-Los módulos OBS (Grafana, perfil `obs`) y DDoS (CrowdSec, perfil `ddos`) se activan desde el panel de módulos, no en este paso.
+OBS y CrowdSec quedan operativos desde el primer arranque (servicios del sistema). Desde el panel de módulos solo se activa **WardNode WF** (y SOC, que no levanta contenedores).
 
 > **Nota sobre `TRUSTED_HOSTS`**: para acceder a la consola por `http://IP:5000/auth/setup` antes de que el DNS resuelva, agrega la IP pública: `TRUSTED_HOSTS=tu-dominio.com,IP`. `localhost` y `127.0.0.1` se añaden automáticamente al arranque cuando hay algún dominio configurado.
 

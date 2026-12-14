@@ -5,6 +5,33 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es/1.0.0/).
 
 ---
 
+## [Sin publicar]
+
+### Añadido
+- **CI de seguridad** — `.github/workflows/security.yml` corre en los PR hacia `main` y bloquea el merge si fallan Ruff, Bandit, pip-audit, pytest, Gitleaks, ShellCheck, Trivy (repo) o Trivy (imágenes console/proxy/bouncer). Job agregador «Puerta de seguridad» para la regla de rama. Dependabot semanal para pip, Docker y actions.
+
+### Seguridad
+- `.env.example` ya no trae una `WARDNODE_SECRET_KEY` fija: estaba publicada en el repo. Quien la haya copiado a un entorno real debe generar otra y volver a guardar los secretos cifrados.
+- La imagen de la consola ya no incluye Docker CLI ni Compose: solo hacían falta para el antiguo botón «Activar», y arrastraban 87 CVEs HIGH/CRITICAL. Las tres imágenes aplican `apt-get upgrade` al construirse.
+- Instalación del agente WF por SSH: la ruta temporal se pasa entrecomillada (`shlex.quote`). Descarga de GeoIP: exige `https://` en la URL de redirección de MaxMind.
+
+### Cambiado
+- **Despliegue unificado** — Grafana (OBS) y CrowdSec (daemon + bouncer) ya no usan perfiles de compose: `deploy-vps.sh` levanta el stack completo con `docker compose up -d` y todos los contenedores tienen `restart: unless-stopped`.
+- **Bouncer key de CrowdSec** — pasa a `.env.prod` (`WARDNODE_DDOS_BOUNCER_KEY`); `quick-deploy.sh`/`deploy-vps.sh` la generan si falta y `deploy-vps.sh` la reconcilia en el LAPI (corrige instalaciones previas cuya key generaba el panel).
+- **Panel de módulos** — OBS y CrowdSec se muestran como servicios del sistema (siempre habilitados por `flask db-setup`); solo WardNode WF (y SOC, que no levanta contenedores) se activa desde el panel.
+
+### Corregido
+- **OBS en desarrollo** — `/obs/` y su `auth_request` ya no usan `127.0.0.1` fijo: salen de `WARDNODE_GRAFANA_URL` y `WN_CONSOLE_URL` (en el VPS no cambia nada; en dev apuntan a `wardnode-grafana:3000` y `console:5000`). Antes, en dev, la consola esperaba a Grafana indefinidamente.
+- **Alloy en desarrollo** — monta `docker.sock` (como en el VPS) para descubrir el contenedor proxy y leer los logs de ModSecurity.
+- **Validación de «Config extra de Nginx»** — `nginx -t` fallaba con cualquier config válida si no corría como root (intentaba abrir `/run/nginx.pid` y crear `/var/lib/nginx/*`). Ahora el pid, el log de errores y las rutas temporales van al directorio de prueba, y el error muestra la línea `[emerg]` con la causa real.
+- **Tests herméticos** — backups y archivos de log usan un directorio temporal en vez de `/app/data`; la suite pasa sin root, como en GitHub Actions.
+- **Dependencias de desarrollo** — se agrega `pyyaml`, que usaban los tests de dashboards de OBS sin estar declarado.
+
+### Eliminado
+- Rutas `POST /modules/obs/activate`, `/modules/ddos/activate` y `/modules/ddos/deactivate`; la consola ya no ejecuta `docker compose`. El botón «Reiniciar servicios» de OBS usa `POST /modules/obs/restart`, que solo arranca contenedores existentes.
+
+---
+
 ## [1.0.0] — 2026-05-19
 
 ### Añadido

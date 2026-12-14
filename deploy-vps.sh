@@ -3,14 +3,13 @@
 #
 #   [1/3] Carga las imágenes propias desde los tarballs (si están presentes).
 #          En pipelines CD/registry sin tarballs, este paso se omite limpiamente.
-#   [2/3] Precarga las imágenes de terceros de OBS + DDoS sin arrancar nada.
-#          El panel no puede descargarlas (pasa por docker-socket-proxy, que bloquea
-#          los pulls por diseño). Las imágenes en disco permiten activar los módulos
-#          desde el panel sin violar la filosofía on-demand de los profiles.
-#   [3/3] Levanta el stack base (console, proxy, db, docker-proxy, alloy, loki,
-#          prometheus, nginx-exporter). Solo Grafana se activa más tarde desde el
-#          panel (módulo OBS). Alloy+Loki+Prometheus arrancan siempre para
-#          minimizar la fuga de logs desde el primer arranque del sistema.
+#   [2/3] Precarga las imágenes de terceros (OBS + CrowdSec).
+#   [3/3] Levanta el stack COMPLETO de una vez: console, proxy, db, redis,
+#          docker-proxy, alloy, loki, prometheus, nginx-exporter, grafana,
+#          crowdsec y crowdsec-bouncer. Ningún contenedor se levanta desde el
+#          panel; lo único que se activa desde la consola es WardNode WF (agente
+#          UFW del host, que no es un contenedor).
+#          Después reconcilia la bouncer key de CrowdSec (idempotente).
 #
 # Idempotente — re-ejecutarlo no re-descarga capas ya presentes ni reinicia
 # contenedores que no hayan cambiado.
@@ -37,7 +36,7 @@ TARBALLS=(
   wardnode-crowdsec-bouncer.tar.gz
 )
 
-# Servicios de terceros a precargar, por nombre de servicio (no por tag de imagen).
+# Servicios de terceros a descargar, por nombre de servicio (no por tag de imagen).
 # Usando nombres de servicio, el comando es estable aunque se actualicen las versiones
 # en docker-compose.vps.yml. crowdsec-bouncer se excluye: es imagen propia (tarball).
 THIRD_PARTY_SERVICES=(
@@ -48,6 +47,10 @@ THIRD_PARTY_SERVICES=(
   nginx-exporter
   crowdsec
 )
+
+# Archivo de log SSH que CrowdSec monta solo-lectura. Si no existe en el host
+# (Debian 12+ sin rsyslog), Docker crearía un DIRECTORIO con ese nombre.
+SSH_AUTH_LOG=/var/log/auth.log
 
 # Función wrapper: siempre pasa --env-file y -f para que la interpolación
 # de variables del compose (p.ej. GRAFANA_ADMIN_PASSWORD) funcione desde el host.
@@ -65,6 +68,21 @@ if [ ! -f "$ENV_FILE" ]; then
   echo "       Copia .env.prod.example a .env.prod y edita los valores." >&2
   exit 1
 fi
+
+# Bouncer key de CrowdSec: CrowdSec arranca con el stack, así que la key debe
+# existir antes del `up`. Si falta (instalación nueva o actualización desde la
+# versión que la generaba desde el panel), se genera aquí y se guarda en el env file.
+_bouncer_key=$(grep -E "^WARDNODE_DDOS_BOUNCER_KEY=" "$ENV_FILE" 2>/dev/null | cut -d= -f2- | tr -d '"'"'"' ' || true)
+if [ -z "$_bouncer_key" ]; then
+  _bouncer_key=$(openssl rand -hex 32)
+  if grep -qE "^WARDNODE_DDOS_BOUNCER_KEY=" "$ENV_FILE"; then
+    sed -i "s|^WARDNODE_DDOS_BOUNCER_KEY=.*|WARDNODE_DDOS_BOUNCER_KEY=${_bouncer_key}|" "$ENV_FILE"
+  else
+    printf '\nWARDNODE_DDOS_BOUNCER_KEY=%s\n' "$_bouncer_key" >> "$ENV_FILE"
+  fi
+  echo "==> Generada WARDNODE_DDOS_BOUNCER_KEY en $ENV_FILE (bouncer CrowdSec)."
+fi
+unset _bouncer_key
 
 # Verificar que las variables obligatorias están definidas y no vacías en el env file.
 # Esto evita arrancar el stack con secretos en blanco o valores de ejemplo.
@@ -87,6 +105,7 @@ required_vars=(
   GRAFANA_ADMIN_PASSWORD
   GRAFANA_DB_USER
   GRAFANA_DB_PASSWORD
+  WARDNODE_DDOS_BOUNCER_KEY
 )
 
 echo "==> Verificando variables obligatorias en $ENV_FILE..."
@@ -124,13 +143,49 @@ fi
 
 # ── [2/3] Precargar imágenes de terceros ──────────────────────────────────────
 echo ""
-echo "==> [2/3] Precargando imágenes de terceros (Grafana + base OBS + CrowdSec) sin arrancar nada..."
-dc --profile obs --profile ddos pull "${THIRD_PARTY_SERVICES[@]}"
+echo "==> [2/3] Descargando imágenes de terceros (OBS + CrowdSec)..."
+dc pull "${THIRD_PARTY_SERVICES[@]}"
 
-# ── [3/3] Levantar el stack base ──────────────────────────────────────────────
+# ── [3/3] Levantar el stack completo ──────────────────────────────────────────
 echo ""
-echo "==> [3/3] Levantando el stack base..."
+if [ ! -e "$SSH_AUTH_LOG" ]; then
+  # Evita que Docker cree un directorio en su lugar al montar el bind de CrowdSec.
+  install -m 640 -o root -g adm /dev/null "$SSH_AUTH_LOG" 2>/dev/null \
+    || install -m 640 /dev/null "$SSH_AUTH_LOG"
+  echo "    Creado $SSH_AUTH_LOG vacío (CrowdSec también lee SSH desde journald)."
+fi
+
+echo "==> [3/3] Levantando el stack completo (incluye Grafana y CrowdSec)..."
 dc up -d
+
+# ── Reconciliar la bouncer key en CrowdSec ────────────────────────────────────
+# docker_start.sh solo registra el bouncer 'wardnode' si NO existe; si ya existía
+# con otra key (instalación previa), el bouncer quedaría en bucle de 403.
+# delete + add con la key actual es idempotente. La key se lee del entorno del
+# propio contenedor (BOUNCER_KEY_wardnode), nunca pasa por la línea de comandos
+# del host.
+echo ""
+echo "==> Reconciliando la bouncer key de CrowdSec..."
+cs_ok=false
+for _ in $(seq 1 30); do
+  if docker exec wardnode-crowdsec cscli lapi status >/dev/null 2>&1; then
+    cs_ok=true
+    break
+  fi
+  sleep 3
+done
+if [ "$cs_ok" = "true" ]; then
+  docker exec wardnode-crowdsec cscli bouncers delete wardnode >/dev/null 2>&1 || true
+  if docker exec wardnode-crowdsec sh -c 'exec cscli bouncers add wardnode --key "$BOUNCER_KEY_wardnode"' >/dev/null; then
+    dc restart crowdsec-bouncer >/dev/null
+    echo "    OK — bouncer 'wardnode' registrado y reiniciado."
+  else
+    echo "    AVISO: no se pudo registrar el bouncer. Revisa: docker logs wardnode-crowdsec" >&2
+  fi
+else
+  echo "    AVISO: el LAPI de CrowdSec no respondió en 90 s. Revisa: docker logs wardnode-crowdsec" >&2
+  echo "           Vuelve a ejecutar este script cuando CrowdSec esté sano." >&2
+fi
 
 echo ""
 echo "=========================================================================="
@@ -138,10 +193,10 @@ echo "Listo."
 echo "  Consola: http://<ip-del-vps>:5000"
 echo "  Primera visita → /auth/setup para crear el administrador inicial."
 echo ""
-echo "  Alloy + Loki + Prometheus ya están corriendo (capturan logs desde ahora)."
+echo "  Todos los contenedores están corriendo: OBS (Alloy, Loki, Prometheus,"
+echo "  Grafana) y CrowdSec (daemon + bouncer) arrancan con el stack y se"
+echo "  reinician solos (restart: unless-stopped)."
 echo "  El console ejecuta automáticamente 'flask grafana-provision-ro' en cada"
 echo "  arranque — crea el rol PostgreSQL de solo-lectura para Grafana."
-echo "  Módulo OBS (Grafana): activar desde el panel cuando sea necesario."
-echo "  Módulo DDoS (CrowdSec): activar desde el panel cuando sea necesario."
-echo "  Las imágenes ya están en disco para activar módulos sin descargas."
+echo "  Desde el panel solo queda por activar WardNode WF (agente UFW del host)."
 echo "=========================================================================="

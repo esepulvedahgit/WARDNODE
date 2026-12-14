@@ -102,8 +102,18 @@ def _validate_with_nginx_binary(
         conf_path = temp_path / "nginx.conf"
         conf_path.write_text(
             f"""
+pid {temp_path / "nginx.pid"};
+error_log {temp_path / "error.log"};
 events {{}}
 http {{
+    # Rutas temporales dentro del directorio de prueba: sin esto `nginx -t`
+    # falla sin root al no poder crear /var/lib/nginx/* ni /run/nginx.pid.
+    client_body_temp_path {temp_path / "client_body"};
+    proxy_temp_path {temp_path / "proxy"};
+    fastcgi_temp_path {temp_path / "fastcgi"};
+    uwsgi_temp_path {temp_path / "uwsgi"};
+    scgi_temp_path {temp_path / "scgi"};
+    access_log off;
     server {{
         listen 127.0.0.1:8088;
 {_indent(server_snippet, 8)}
@@ -126,8 +136,10 @@ http {{
     if result.returncode == 0:
         return []
 
-    output = (result.stderr or result.stdout).strip()
-    return [f"nginx -t fallo: {output.splitlines()[-1] if output else 'configuracion invalida'}"]
+    lines = (result.stderr or result.stdout).strip().splitlines()
+    # La línea [emerg] dice la causa; la última solo dice "test failed".
+    detail = next((ln for ln in lines if "[emerg]" in ln), lines[-1] if lines else "configuracion invalida")
+    return [f"nginx -t fallo: {detail}"]
 
 
 def _indent(snippet: str, spaces: int) -> str:

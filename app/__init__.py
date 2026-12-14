@@ -1,8 +1,3 @@
-import base64
-import tarfile
-import urllib.request
-from pathlib import Path
-
 from flask import Flask
 
 from app.audit.routes import bp as audit_bp
@@ -80,10 +75,18 @@ def create_app(config_object: type[Config] | None = None) -> Flask:
     from app import models  # noqa: F401
     from app.proxy.services import ensure_default_rule_categories
 
+    def _enable_system_modules():
+        # OBS y CrowdSec arrancan con el despliegue: su módulo queda siempre habilitado.
+        from app.modules.routes import ensure_system_modules_enabled
+        changed = ensure_system_modules_enabled()
+        if changed:
+            print(f"Módulos de sistema habilitados: {', '.join(changed)}.")
+
     @app.cli.command("init-db")
     def init_db_command():
         db.create_all()
         ensure_default_rule_categories()
+        _enable_system_modules()
         print("Database initialized.")
 
     @app.cli.command("db-setup")
@@ -101,6 +104,7 @@ def create_app(config_object: type[Config] | None = None) -> Flask:
         else:
             upgrade()
             print("Migraciones aplicadas.")
+        _enable_system_modules()
 
     @app.cli.command("grafana-provision-ro")
     def grafana_provision_ro_command():
@@ -110,7 +114,6 @@ def create_app(config_object: type[Config] | None = None) -> Flask:
         Requiere GRAFANA_DB_USER y GRAFANA_DB_PASSWORD en el entorno.
         """
         import os
-        from sqlalchemy import text as _text
 
         if db.engine.dialect.name != "postgresql":
             print("Advertencia: grafana-provision-ro solo aplica en PostgreSQL. Sin acción.")

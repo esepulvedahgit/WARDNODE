@@ -16,7 +16,8 @@ FROM debian:bookworm-slim
 #   3. Rebuild y verifica con: crowdsec-firewall-bouncer -version
 ARG BOUNCER_VERSION=0.0.34
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+ && apt-get install -y --no-install-recommends \
       curl gnupg ca-certificates gettext-base nftables \
  && curl -fsSL https://packagecloud.io/crowdsec/crowdsec/gpgkey \
       | gpg --dearmor -o /usr/share/keyrings/crowdsec.gpg \

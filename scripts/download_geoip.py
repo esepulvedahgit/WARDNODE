@@ -49,10 +49,11 @@ def main() -> None:
     credentials = base64.b64encode(f"{account_id}:{license_key}".encode()).decode()
     tar_path = DEST_DIR / "GeoLite2-Country.tar.gz"
 
-    print(f"Descargando GeoLite2-Country desde MaxMind...")
+    print("Descargando GeoLite2-Country desde MaxMind...")
     try:
         req = urllib.request.Request(DOWNLOAD_URL, headers={"Authorization": f"Basic {credentials}"})
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        # Revisado (bandit B310): DOWNLOAD_URL es https constante.
+        with urllib.request.urlopen(req, timeout=120) as resp:  # nosec B310
             total = int(resp.headers.get("Content-Length", 0))
             downloaded = 0
             chunk = 65536

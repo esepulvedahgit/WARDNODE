@@ -82,7 +82,7 @@ El script instala el agente como servicio systemd (`wardnode-wf.service`) y crea
 
 ### WardNode CS (CrowdSec IDS/IPS)
 
-Requiere WF activo. CrowdSec se instala junto al host-agent. Activar desde el panel: Módulos → WardNode CS.
+Arranca con el despliegue (`deploy-vps.sh`); no requiere WF ni activación desde el panel. Ver la sección «WardNode DDoS» más abajo.
 
 ### WardNode OBS (observabilidad)
 
@@ -93,25 +93,14 @@ Stack: Grafana Alloy → Loki + Prometheus → Grafana. Grafana disponible en `/
 | Componente | Cuándo arranca | Función |
 |---|---|---|
 | Alloy + Loki + Prometheus | **Siempre** (stack base, sin profile) | Recolección y almacenamiento de logs y métricas. Capturan desde el primer arranque para minimizar pérdida de logs. |
-| Grafana | Módulo OBS activado (`--profile obs`) | Visualización. Se activa desde el panel cuando se necesite. |
+| Grafana | **Siempre** (stack base, sin profile) | Visualización. Disponible en `/obs/` desde el primer arranque. |
 
 **Cifras oficiales de eventos WAF:** siempre desde PostgreSQL (`attack_event`), no desde Loki. El dashboard «WAF Analytics» y `/proxy/` son la fuente de verdad — los conteos coinciden exactamente. Loki sirve para explorar logs crudos en vivo.
 
-Configurar `WARDNODE_PROJECT_DIR` en `.env` apuntando al directorio raíz del proyecto en el host (necesario para que el panel pueda levantar Grafana desde la UI).
-
-Requisito: ejecutar `bash deploy-vps.sh` (paso 2) antes de activar el módulo OBS — precarga
-la imagen de Grafana que el panel no puede descargar directamente.
-
-Activar desde el panel: **Módulos → WardNode OBS → Activar** (arranca solo Grafana).
-
-Equivalente manual (sin usar el panel):
-```bash
-# Dev — Alloy/Loki/Prometheus ya arrancaron con el stack base; solo añadir Grafana:
-docker compose --profile obs up -d grafana
-
-# VPS (la imagen de Grafana debe estar en disco primero; deploy-vps.sh ya la precarga)
-docker compose --env-file .env.prod -f docker-compose.vps.yml --profile obs up -d grafana
-```
+No hay activación desde el panel: `bash deploy-vps.sh` levanta Grafana junto al resto del
+stack y la consola marca el módulo OBS como habilitado en cada arranque (`flask db-setup`).
+Si un servicio cae, el panel OBS ofrece «Reiniciar servicios» (solo arranca contenedores
+existentes; nunca los crea).
 
 ### WardNode DDoS (CrowdSec brute-force SSH)
 
@@ -119,7 +108,7 @@ Protege el SSH del host detectando y bloqueando ataques de fuerza bruta.
 Usa dos contenedores: `wardnode-crowdsec` (daemon, imagen pública pinada por digest)
 y `wardnode-crowdsec-bouncer` (firewall nftables, **imagen propia**).
 
-**Preparación antes de activar en producción:**
+**Preparación en producción** (CrowdSec arranca con `deploy-vps.sh`):
 
 1. Construir la imagen del bouncer en desarrollo:
    ```bash
@@ -136,17 +125,12 @@ y `wardnode-crowdsec-bouncer` (firewall nftables, **imagen propia**).
    docker load -i wardnode-crowdsec-bouncer.tar.gz
    ```
 
-4. Ejecutar `bash deploy-vps.sh` (paso 2) — precarga el daemon CrowdSec de terceros
-   (el bouncer ya quedó cargado del tarball en el paso 1 del script).
+4. Ejecutar `bash deploy-vps.sh`: genera `WARDNODE_DDOS_BOUNCER_KEY` en `.env.prod` si falta,
+   descarga el daemon CrowdSec, levanta `crowdsec` + `crowdsec-bouncer` con el resto del stack
+   y reconcilia la bouncer key en el LAPI (idempotente; corrige instalaciones previas cuya
+   key la generaba el panel).
 
-5. Activar desde el panel: **Módulos → WardNode DDoS → Activar**.
-
-Equivalente manual (si no se usa el panel):
-```bash
-# Las imágenes deben estar en disco primero; deploy-vps.sh ya las precarga.
-docker compose --env-file .env.prod -f docker-compose.vps.yml --profile ddos up -d \
-  crowdsec crowdsec-bouncer
-```
+No hay botón de activar/desactivar en el panel. Para reiniciar: Gestión de Contenedores.
 
 > **Sin archivos de config en el host:** el `entrypoint` del daemon genera **dos** archivos
 > dentro del contenedor en cada arranque, sin depender de nada del host:
@@ -215,3 +199,54 @@ docker compose restart proxy
 - Usar `SESSION_COOKIE_SECURE=true` siempre que haya HTTPS.
 - El socket Unix del host-agent (`/run/wardnode/wardnode-wf.sock`) debe pertenecer al grupo `wardnode` (GID 1500). El script `install.sh` lo configura automáticamente.
 - El contenedor console monta `/var/run/docker.sock` para gestionar otros contenedores. Asegurarse de que solo el usuario del host con privilegios tenga acceso a este socket.
+
+---
+
+## CI de seguridad (puerta para `main`)
+
+`.github/workflows/security.yml` corre solo en los PR hacia `main` (el paso `dev` → `main`); los push a `dev` no lo disparan. Se vuelve a ejecutar con cada commit nuevo que llegue al PR. Bloquea el merge si falla cualquiera de estos chequeos:
+
+| Chequeo | Herramienta | Bloquea si… |
+|---|---|---|
+| Lint | Ruff (`E4,E7,E9,F`) | hay errores de sintaxis, nombres indefinidos, imports o variables sin usar |
+| SAST | Bandit (`-ll -ii`) | hay hallazgos de severidad y confianza media o alta |
+| Dependencias | pip-audit | alguna dependencia Python tiene un CVE conocido |
+| Tests | pytest | falla algún test |
+| Secretos | Gitleaks | aparece un secreto en cualquier commit del historial |
+| Scripts | ShellCheck (`-S warning`) | hay warnings o errores en los `.sh` |
+| Repo | Trivy `fs` | hay secretos o malas configuraciones HIGH/CRITICAL (Dockerfiles) |
+| Imágenes | Trivy `image` (console, proxy, crowdsec-bouncer) | hay CVEs HIGH/CRITICAL **con parche disponible** |
+
+El job **«Puerta de seguridad»** agrupa todos los resultados: es el único check que hay que exigir en GitHub.
+
+### Activar el bloqueo en GitHub
+
+El workflow solo informa; quien impide el merge es la regla de la rama. En **Settings → Rules → Rulesets → New branch ruleset**:
+
+1. *Target branches*: `main`. *Enforcement*: **Active**.
+2. Marca **Require a pull request before merging**.
+3. Marca **Require status checks to pass** → agrega **«Puerta de seguridad»** y marca *Require branches to be up to date before merging*. El check aparece en la lista después de la primera ejecución: abre primero el PR `dev` → `main` y luego crea la regla.
+4. Marca **Block force pushes** y **Restrict deletions**.
+5. Deja la lista de *Bypass* vacía para que el bloqueo aplique también a los administradores.
+
+### Excepciones
+
+Si un hallazgo es un falso positivo o un riesgo aceptado, se documenta en un solo lugar, con su justificación:
+
+- **Bandit**: comentario `# nosec BXXX` en la línea, con la explicación en la línea anterior.
+- **Trivy**: `.trivyignore.yaml` (por ID y ruta, con `statement`).
+- **Gitleaks**: `.gitleaksignore` (huella `commit:archivo:regla:línea`) o `# gitleaks:allow` en la línea.
+
+Un CVE en una imagen no se ignora: se corrige actualizando la dependencia o la imagen base. Las imágenes ya hacen `apt-get upgrade` al construirse.
+
+### Correr los chequeos en local
+
+```bash
+pip install ruff bandit pip-audit && ruff check . && bandit -c pyproject.toml -r . -ll -ii && pip-audit -r requirements.txt
+```
+
+```bash
+docker run --rm -v "$PWD:/src:ro" -w /src aquasec/trivy:0.77.0 fs . --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --exit-code 1
+```
+
+Dependabot (`.github/dependabot.yml`) abre PR semanales contra `dev` para pip, imágenes base y actions.

@@ -13,7 +13,6 @@ devuelven logs de seguridad con contenido que parece datos sensibles, causando f
 Ambas categorías se añaden con enabled_by_default=False (desactivadas por defecto).
 """
 from alembic import op
-import sqlalchemy as sa
 
 revision = "0016_add_data_leakage_categories"
 down_revision = "0015_add_host_port_blocked"

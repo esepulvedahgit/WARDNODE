@@ -9,7 +9,6 @@ Antes solo había cascade a nivel ORM (SQLAlchemy cascade="all, delete-orphan"),
 lo que dejaba tokens huérfanos si el borrado se realizaba fuera del ORM.
 """
 
-import sqlalchemy as sa
 from alembic import op
 
 revision = "0023_cascade_del_pwd_token"

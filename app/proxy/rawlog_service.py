@@ -11,7 +11,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pyzipper
-from flask import current_app
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.audit.helpers import log_audit

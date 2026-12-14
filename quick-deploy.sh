@@ -15,12 +15,13 @@
 #   5. Construye las imágenes Docker propias (console, proxy, crowdsec-bouncer).
 #   6. Levanta el stack de producción con deploy-vps.sh.
 #
-# Contenedores que quedan activos:
+# Contenedores que quedan activos (todos arrancan con el despliegue):
 #   console · docker-proxy · proxy (WAF) · db (PostgreSQL) · redis
-#   alloy · loki · prometheus · nginx-exporter
+#   alloy · loki · prometheus · nginx-exporter · grafana
+#   crowdsec · crowdsec-bouncer
 #
-# Módulos adicionales (se activan desde el panel /modules/):
-#   OBS (Grafana) · DDoS (CrowdSec) · WF/CS host-agent (via SSH desde la UI)
+# Lo único que se activa desde el panel /modules/:
+#   WardNode WF (agente UFW del host, instalado vía SSH desde la UI)
 
 set -euo pipefail
 
@@ -335,6 +336,7 @@ if [[ "$ENV_EXISTED" == "false" ]]; then
   REDIS_PASS="$(rand_hex 24)"
   GRAFANA_ADMIN_PASS="$(rand_hex 16)"
   GRAFANA_DB_PASS="$(rand_hex 16)"
+  BOUNCER_KEY="$(rand_hex 32)"
 
   cp .env.prod.example "$ENV_FILE"
 
@@ -345,6 +347,7 @@ if [[ "$ENV_EXISTED" == "false" ]]; then
   set_env "REDIS_PASSWORD"          "$REDIS_PASS"
   set_env "GRAFANA_ADMIN_PASSWORD"  "$GRAFANA_ADMIN_PASS"
   set_env "GRAFANA_DB_PASSWORD"     "$GRAFANA_DB_PASS"
+  set_env "WARDNODE_DDOS_BOUNCER_KEY" "$BOUNCER_KEY"
   set_env "PUBLIC_BASE_URL"         "https://${DOMAIN}"
   set_env "TRUSTED_HOSTS"           "${DOMAIN},${PUBLIC_IP},${PUBLIC_IP}:5000"
   # Desactivar cookie segura inicialmente: el acceso es por HTTP (IP:5000)
@@ -389,8 +392,8 @@ ok "Imágenes construidas correctamente."
 # ── 6. Desplegar stack de producción ─────────────────────────────────────────
 step "6/6 · Desplegando stack de producción"
 echo ""
-info "Precargando imágenes de terceros (Grafana, Loki, CrowdSec...)."
-info "Luego levantando el stack base..."
+info "Descargando imágenes de terceros (Grafana, Loki, CrowdSec...)."
+info "Luego levantando el stack completo..."
 echo ""
 
 bash "${PROJECT_DIR}/deploy-vps.sh"
@@ -404,12 +407,11 @@ echo -e "${BOLD}${GREEN}╚═════════════════�
 echo ""
 echo -e "${BOLD}Contenedores activos:${RESET}"
 echo "  console · docker-proxy · proxy (WAF) · db (PostgreSQL) · redis"
-echo "  alloy · loki · prometheus · nginx-exporter"
+echo "  alloy · loki · prometheus · nginx-exporter · grafana (OBS)"
+echo "  crowdsec · crowdsec-bouncer (CrowdSec)"
 echo ""
-echo -e "${BOLD}Módulos activables desde el panel (no requieren acción ahora):${RESET}"
-echo "  OBS (Grafana)   → perfil 'obs'  — activar desde /modules/"
-echo "  DDoS (CrowdSec) → perfil 'ddos' — activar desde /modules/"
-echo "  WF / CS (UFW)   → instalar desde /modules/ vía SSH con llave del admin"
+echo -e "${BOLD}Módulo activable desde el panel:${RESET}"
+echo "  WardNode WF (UFW) → instalar desde /modules/ vía SSH con llave del admin"
 echo ""
 hr
 echo ""

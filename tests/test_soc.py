@@ -1123,7 +1123,6 @@ def test_enrich_cycle_caps_enrichment_calls(app, monkeypatch):
     from app.soc.services import MAX_ENRICH_PER_CYCLE
 
     call_count = {"n": 0}
-    original_get_abuse_info = enrich.get_abuse_info
 
     def _counting_get_abuse_info(ip):
         call_count["n"] += 1
@@ -1366,7 +1365,7 @@ def test_config_saves_deepseek_and_gemini_keys(client, login_as, monkeypatch):
         data={
             "section": "llm",
             "provider": "deepseek",
-            "deepseek_key": "sk-deepseek-abcd1234",
+            "deepseek_key": "sk-deepseek-abcd1234",  # gitleaks:allow (clave ficticia de test)
             "gemini_key": "AIzaSy-gemini-abcd",
         },
         follow_redirects=True,
@@ -2273,7 +2272,6 @@ def test_soar_skips_recent_admin_login_ip(app, monkeypatch):
                             lambda now, hours=24: {admin_ip})
 
         import app.ddos.control as control_mod
-        original_ban = control_mod.ban_ip
         def mock_ban(ip, **kwargs):
             ban_called.append(ip)
             return True, ""
@@ -2371,7 +2369,6 @@ def test_ddos_ban_hides_internal_error(client, login_as, monkeypatch):
 
 def test_send_block_notification_telegram_not_marked_sent_on_4xx(app, monkeypatch):
     """R3: si Telegram responde 4xx, 'telegram' no aparece en sent (telemetría correcta)."""
-    import html as _html
 
     import httpx
 
@@ -2436,7 +2433,6 @@ def test_send_block_notification_escapes_base_url(app, monkeypatch):
         monkeypatch.setattr("app.models.AppConfig.get_secret",
                             lambda key: "tok" if key == "soc_alert_telegram_token" else None)
 
-        import app.soc.alerts as alerts_mod
         monkeypatch.setattr("httpx.post", fake_post)
 
         from datetime import datetime, timedelta, timezone as tz

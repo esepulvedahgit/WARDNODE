@@ -14,7 +14,6 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from flask import current_app
 from sqlalchemy import func, text
 
 from app.extensions import db

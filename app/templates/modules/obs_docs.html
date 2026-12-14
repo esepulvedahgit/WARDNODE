@@ -59,11 +59,11 @@
           <tr>
             <td><strong>Visualización</strong></td>
             <td>Grafana</td>
-            <td>Solo con <code>--profile obs</code> o al activar el módulo OBS desde la consola.</td>
+            <td>Siempre — arranca con el despliegue junto al resto del stack.</td>
           </tr>
         </tbody>
       </table>
-      <p>Esta separación garantiza que los logs y métricas se capturan desde el primer contenedor levantado, minimizando el riesgo de perder datos de observabilidad antes de que el módulo esté activo.</p>
+      <p>Todo el stack OBS (colección y visualización) se levanta con el despliegue (<code>deploy-vps.sh</code>), así que logs y métricas se capturan desde el primer arranque y Grafana está disponible sin activar nada desde el panel.</p>
     </div>
 
     {# ── 2. Capa de colección ────────────────────────────────────── #}
@@ -101,11 +101,12 @@
     {# ── 3. Capa de visualización ────────────────────────────────── #}
     <div class="card-panel mb-4" style="padding:20px" id="visualizacion">
       <h2><i class="bi bi-bar-chart-line" style="color:var(--accent)"></i>3 · Capa de visualización (Grafana)</h2>
-      <p>Grafana es la única pieza de visualización y se gestiona de forma independiente de la colección:</p>
+      <p>Grafana es la única pieza de visualización:</p>
       <ul>
-        <li><strong>Activar desde la consola:</strong> panel OBS → botón "Activar módulo OBS". Esto levanta únicamente el contenedor <code>wardnode-grafana</code>.</li>
-        <li><strong>En producción:</strong> <code>docker-compose.vps.yml</code> incluye el profile <code>obs</code> preconfigurado. Las configuraciones de OBS se copian desde la imagen de la consola a volúmenes nombrados antes de que los contenedores OBS arranquen.</li>
-        <li><strong>Acceso:</strong> Grafana se sirve en <code>/obs/</code> vía un bloque nginx (<code>obs.conf</code>) inyectado dinámicamente en el contenedor proxy al activar el módulo.</li>
+        <li><strong>Arranque automático:</strong> <code>wardnode-grafana</code> se crea con el despliegue y tiene <code>restart: unless-stopped</code>. No hay botón de activación en el panel.</li>
+        <li><strong>En producción:</strong> las configuraciones de OBS se copian desde la imagen de la consola a volúmenes nombrados antes de que los contenedores OBS arranquen.</li>
+        <li><strong>Recuperación:</strong> si algún servicio cae, el panel OBS muestra el botón "Reiniciar servicios", que arranca los contenedores detenidos y resincroniza Nginx. Si un contenedor no existe, vuelve a ejecutar <code>deploy-vps.sh</code>.</li>
+        <li><strong>Acceso:</strong> Grafana se sirve en <code>/obs/</code> vía un bloque nginx generado por la consola en la config de cada site.</li>
       </ul>
     </div>
 
@@ -177,8 +178,8 @@
       <table>
         <thead><tr><th>Acción</th><th>Dónde</th></tr></thead>
         <tbody>
-          <tr><td>Activar Grafana</td><td>Panel OBS → Botón "Activar módulo OBS"</td></tr>
-          <tr><td>Acceder a Grafana</td><td>Navegador → <code>/obs/</code> (módulo debe estar activo)</td></tr>
+          <tr><td>Recuperar servicios caídos</td><td>Panel OBS → Botón "Reiniciar servicios" (o Gestión de Contenedores)</td></tr>
+          <tr><td>Acceder a Grafana</td><td>Navegador → <code>/obs/</code></td></tr>
           <tr><td>Vista pantalla completa</td><td>Panel OBS → Botón "Pantalla completa" → <code>/modules/obs/fullscreen</code></td></tr>
           <tr><td>Ver eventos WAF (oficial)</td><td>Dashboard WAF Analytics (03) o <code>/proxy/</code></td></tr>
           <tr><td>Ver logs HTTP raw</td><td>Dashboard NGINX Logs (04) en Grafana</td></tr>
