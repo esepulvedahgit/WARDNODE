@@ -7,6 +7,10 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es/1.0.0/).
 
 ## [Sin publicar]
 
+---
+
+## [1.1.0] — 2026-12-14
+
 ### Añadido
 - **CI de seguridad** — `.github/workflows/security.yml` corre en los PR hacia `main` y bloquea el merge si fallan Ruff, Bandit, pip-audit, pytest, Gitleaks, ShellCheck, Trivy (repo) o Trivy (imágenes console/proxy/bouncer). Job agregador «Puerta de seguridad» para la regla de rama. Dependabot semanal para pip, Docker y actions.
 
