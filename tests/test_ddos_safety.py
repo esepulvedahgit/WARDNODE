@@ -115,7 +115,6 @@ def client(app_ctx):
 
 @pytest.fixture
 def admin_client(app_ctx):
-    from tests.conftest import _login_as  # reutilizar helper si existe
     return app_ctx.test_client()
 
 

@@ -51,7 +51,7 @@ from app.proxy.security_headers import (
     validate_security_header,
 )
 from app.proxy.custom_rules import validate_custom_rule, validate_rule_exclusion
-from app.proxy.geoip import download_geoip_db, geoip_db_status, get_country_code, read_maxmind_credentials
+from app.proxy.geoip import download_geoip_db, geoip_db_status, read_maxmind_credentials
 from app.proxy.geoip_blocklist import write_blocklist_conf, reload_nginx, COUNTRY_NAMES
 from app.proxy.rawlog_service import (
     list_log_archives,

@@ -1,6 +1,5 @@
 """Tests para la página de documentación del Audit Log."""
-import pytest
-from app.models import ROLE_ADMIN, ROLE_OPERATOR, ROLE_READER
+from app.models import ROLE_OPERATOR, ROLE_READER
 
 
 def test_audit_docs_renders(client, login_as):

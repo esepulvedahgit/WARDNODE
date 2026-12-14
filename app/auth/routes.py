@@ -20,7 +20,7 @@ from app.auth.services import (
 )
 from app.audit.helpers import log_audit
 from app.extensions import db, limiter
-from app.models import ROLE_ADMIN, ROLE_OPERATOR, ROLE_READER, ROLES, User
+from app.models import ROLE_ADMIN, ROLES, User
 
 
 def _safe_redirect_target(target: str | None) -> str | None:

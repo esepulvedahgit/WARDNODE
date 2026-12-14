@@ -453,7 +453,7 @@ def _ensure_ufw_active() -> None:
             capture_output=True, text=True, timeout=10,
         )
         output = (r.stdout or r.stderr).strip()
-        lines = [l for l in output.splitlines() if l.strip()]
+        lines = [ln for ln in output.splitlines() if ln.strip()]
         summary = lines[0] if lines else '(sin output)'
         logging.info(f"UFW status al iniciar: {summary}")
     except FileNotFoundError:
@@ -474,7 +474,8 @@ def serve():
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
         srv.bind(SOCKET_PATH)
-        os.chmod(SOCKET_PATH, 0o660)
+        # Revisado (bandit B103): el grupo wardnode necesita acceso al socket.
+        os.chmod(SOCKET_PATH, 0o660)  # nosec B103
         srv.listen(5)
         logging.info(f"Escuchando en {SOCKET_PATH}")
 

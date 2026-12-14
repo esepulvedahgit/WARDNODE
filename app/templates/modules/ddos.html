@@ -225,26 +225,6 @@
     </div>
   </div>
 
-  {# ── Desactivar módulo ─────────────────────────────────────────────── #}
-  <div class="card-panel">
-    <div class="card-panel-header">
-      <h2 class="card-panel-title">Desactivar módulo</h2>
-    </div>
-    <div class="card-panel-body">
-      <p style="font-size:12px;color:var(--text-muted);margin-bottom:14px">
-        Detiene los contenedores CrowdSec y el bouncer. Los baneos activos en nftables quedarán
-        en vigor hasta que el kernel los elimine. Puedes reactivar desde el listado de módulos.
-      </p>
-      <button @click="deactivate()" :disabled="deactivateLoading"
-              class="btn btn-sm btn-outline-danger" style="font-size:12px">
-        <i class="bi bi-stop-circle me-1"></i>
-        <span x-text="deactivateLoading ? 'Desactivando…' : 'Desactivar CrowdSec'"></span>
-      </button>
-      <span x-show="deactivateError" x-cloak
-            class="ms-3 text-danger" style="font-size:12px" x-text="deactivateError"></span>
-    </div>
-  </div>
-
 </div>
 {% endblock %}
 
@@ -273,8 +253,6 @@ function ddosPanel() {
     safeIpsError:   '',
     safeIpsSuccess: false,
 
-    deactivateLoading: false,
-    deactivateError:   '',
 
     _csrf() {
       return document.querySelector("meta[name='csrf-token']")?.content || '';
@@ -387,27 +365,7 @@ function ddosPanel() {
         this.safeIpsError = 'Error de red.';
       }
       this.safeIpsLoading = false;
-    },
-
-    async deactivate() {
-      this.deactivateError   = '';
-      this.deactivateLoading = true;
-      try {
-        const r = await fetch('{{ url_for("modules.ddos_deactivate") }}', {
-          method: 'POST',
-          headers: { 'X-CSRFToken': this._csrf() },
-        });
-        const d = await r.json();
-        if (d.ok) {
-          window.location.href = '{{ url_for("modules.index") }}';
-        } else {
-          this.deactivateError = d.error || 'Error al desactivar.';
-        }
-      } catch(e) {
-        this.deactivateError = 'Error de red.';
-      }
-      this.deactivateLoading = false;
-    },
+    }
   };
 }
 </script>

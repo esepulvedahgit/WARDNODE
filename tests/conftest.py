@@ -3,7 +3,7 @@ import pytest
 from app import create_app
 from app.config import TestConfig
 from app.extensions import db
-from app.models import ROLE_ADMIN, ROLE_OPERATOR, ROLE_READER, AppConfig, User
+from app.models import ROLE_ADMIN, AppConfig, User
 
 
 @pytest.fixture()

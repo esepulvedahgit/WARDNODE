@@ -33,7 +33,12 @@ USER root
 COPY --from=builder /usr/lib/nginx/modules/ngx_http_geoip2_module.so /usr/lib/nginx/modules/
 
 # Install only the runtime library; no build tools, no autoremove risk.
-RUN apt-get update \
+# apt-get upgrade aplica los parches de Debian posteriores a la imagen base
+# (lo exige el escaneo de Trivy en CI). nginx queda retenido: el módulo geoip2
+# se compiló contra esta versión exacta y no cargaría con otra.
+RUN apt-mark hold nginx \
+    && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends libmaxminddb0 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \

@@ -525,12 +525,14 @@ def _restore_postgres(dump_path: Path) -> None:
     with tarfile.open(fileobj=buf, mode="w") as tf:
         tf.add(dump_path, arcname="wardnode.pgdump")
     buf.seek(0)
-    container.put_archive("/tmp", buf.read())
+    # Revisado (bandit B108): /tmp dentro del contenedor de Postgres.
+    container.put_archive("/tmp", buf.read())  # nosec B108
 
     try:
         exit_code, output = container.exec_run(
             ["pg_restore", "--clean", "--if-exists", "--no-owner",
-             "-U", user, "-d", dbname, "/tmp/wardnode.pgdump"],
+             # Revisado (bandit B108): ruta dentro del contenedor.
+             "-U", user, "-d", dbname, "/tmp/wardnode.pgdump"],  # nosec B108
             environment={"PGPASSWORD": password},
             demux=True,
         )
@@ -539,7 +541,8 @@ def _restore_postgres(dump_path: Path) -> None:
             err = (stderr or b"").decode(errors="replace")[:2000]
             raise BackupError(f"pg_restore falló (exit {exit_code}): {err}")
     finally:
-        container.exec_run(["rm", "-f", "/tmp/wardnode.pgdump"])
+        # Revisado (bandit B108): ruta dentro del contenedor.
+        container.exec_run(["rm", "-f", "/tmp/wardnode.pgdump"])  # nosec B108
 
 
 def _restore_sqlite(sqlite_path: Path) -> None:

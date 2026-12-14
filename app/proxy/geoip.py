@@ -68,7 +68,7 @@ def read_maxmind_credentials() -> tuple[str, str]:
     """
     try:
         from app.models import AppConfig
-        from app.encryption import decrypt_secret, EncryptionNotConfigured
+        from app.encryption import decrypt_secret
 
         enc_id = AppConfig.get("maxmind_account_id")
         enc_key = AppConfig.get("maxmind_license_key")
@@ -127,7 +127,10 @@ def download_geoip_db(db_path: str, account_id: str, license_key: str) -> tuple[
 
         # R2 presigned URLs may contain literal spaces
         download_url = download_url.replace(" ", "%20")
-        with urllib.request.urlopen(download_url, timeout=120) as resp:
+        if not download_url.startswith("https://"):
+            return False, "MaxMind devolvió una URL de descarga no HTTPS."
+        # Revisado (bandit B310): esquema https verificado arriba.
+        with urllib.request.urlopen(download_url, timeout=120) as resp:  # nosec B310
             tar_path.write_bytes(resp.read())
 
         with tarfile.open(tar_path) as tf:

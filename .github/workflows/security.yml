@@ -1,0 +1,218 @@
+# Puerta de seguridad para integrar en main.
+#
+# Bloquea el merge si cualquiera de estos chequeos falla:
+#   - Ruff ............ errores de código (sintaxis, nombres indefinidos, imports sin usar)
+#   - Bandit .......... análisis estático de seguridad del código Python (SAST)
+#   - pip-audit ....... CVEs conocidos en las dependencias Python
+#   - Pytest .......... suite completa de tests
+#   - Gitleaks ........ secretos en todo el historial de git
+#   - ShellCheck ...... errores en los scripts de despliegue
+#   - Trivy (repo) .... secretos y malas configuraciones (Dockerfiles)
+#   - Trivy (imágenes)  CVEs HIGH/CRITICAL con parche disponible en las 3 imágenes
+#
+# Para que GitHub impida el merge, la regla de la rama main debe exigir el
+# check "Puerta de seguridad" (ver docs/deployment.md → "CI de seguridad").
+#
+# Excepciones revisadas: .trivyignore.yaml, .gitleaksignore y comentarios
+# "# nosec BXXX" (bandit). Cada una lleva su justificación.
+#
+# Las acciones van fijadas por SHA de commit y las imágenes de herramientas por
+# digest, para que un tag movido no pueda inyectar código en el CI.
+
+name: Seguridad
+
+# Solo corre en los PR hacia main (el paso dev → main). Los push a dev no lo
+# disparan. Corre en cualquier PR hacia main, no solo los que vienen de dev:
+# si se saltara para otras ramas, GitHub daría por aprobado el check y esa
+# rama podría entrar a main sin revisión.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  RUFF_VERSION: "0.17.7"
+  BANDIT_VERSION: "1.9.4"
+  PIP_AUDIT_VERSION: "2.10.1"
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  SHELLCHECK_IMAGE: koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+
+jobs:
+  ruff:
+    name: Ruff (lint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install "ruff==${RUFF_VERSION}"
+      - run: ruff check --output-format=github .
+
+  bandit:
+    name: Bandit (SAST)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install "bandit[toml]==${BANDIT_VERSION}"
+      # -ll -ii: severidad y confianza media o superior bloquean el merge.
+      - run: bandit -c pyproject.toml -r . -ll -ii
+
+  pip-audit:
+    name: pip-audit (dependencias)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install "pip-audit==${PIP_AUDIT_VERSION}"
+      - run: pip-audit --progress-spinner off -r requirements.txt -r requirements-dev.txt
+
+  tests:
+    name: Pytest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: pytest -q --cov=app --cov-report=term
+
+  gitleaks:
+    name: Gitleaks (secretos en el historial)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Escanear todo el historial
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" "$GITLEAKS_IMAGE" \
+            git /repo --redact --no-banner --exit-code 1
+
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Revisar scripts de despliegue
+        run: |
+          mapfile -t scripts < <(git ls-files '*.sh')
+          docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK_IMAGE" -S warning "${scripts[@]}"
+
+  trivy-repo:
+    name: Trivy (repo)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ github.run_id }}
+          restore-keys: trivy-db-
+      # vuln: dependencias declaradas · secret: credenciales en archivos ·
+      # misconfig: Dockerfiles. HIGH/CRITICAL con parche disponible bloquean.
+      - name: Escanear repositorio
+        run: |
+          mkdir -p ~/.cache/trivy
+          docker run --rm -v "$PWD:/src:ro" -v "$HOME/.cache/trivy:/root/.cache/trivy" -w /src \
+            "$TRIVY_IMAGE" fs . \
+            --scanners vuln,secret,misconfig \
+            --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile .trivyignore.yaml \
+            --exit-code 1
+
+  trivy-images:
+    name: Trivy (imagen ${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: console
+            context: .
+          - image: proxy
+            context: proxy
+          - image: crowdsec-bouncer
+            context: crowdsec
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ github.run_id }}-${{ matrix.image }}
+          restore-keys: trivy-db-
+      - name: Construir imagen
+        run: docker build --pull -t "wardnode-${{ matrix.image }}:ci" "${{ matrix.context }}"
+      - name: Escanear imagen
+        run: |
+          mkdir -p ~/.cache/trivy
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD:/src:ro" -v "$HOME/.cache/trivy:/root/.cache/trivy" -w /src \
+            "$TRIVY_IMAGE" image "wardnode-${{ matrix.image }}:ci" \
+            --scanners vuln \
+            --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile .trivyignore.yaml \
+            --exit-code 1
+
+  gate:
+    # Único check que exige la regla de la rama main: falla si cualquier job
+    # anterior falló, se canceló o se saltó.
+    name: Puerta de seguridad
+    if: always()
+    needs: [ruff, bandit, pip-audit, tests, gitleaks, shellcheck, trivy-repo, trivy-images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Verificar resultados
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          failed=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")')
+          if [ -n "$failed" ]; then
+            echo "::error::Chequeos de seguridad sin aprobar: $failed"
+            exit 1
+          fi
+          echo "Todos los chequeos de seguridad pasaron."

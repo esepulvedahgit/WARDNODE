@@ -34,11 +34,11 @@
       <div style="font-size:11px;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:.5px;padding:0 10px 8px">Índice</div>
       <a href="#vision-general">1 · Visión general</a>
       <a href="#arquitectura">2 · Arquitectura</a>
-      <a href="#requisito-wf">3 · Requisito: módulo WF</a>
+      <a href="#requisito-wf">3 · Relación con WardNode WF</a>
       <a href="#decisiones">4 · Decisiones y bans activos</a>
       <a href="#ban-unban">5 · Ban / Unban manual</a>
       <a href="#safe-ips">6 · Safe-IPs / Whitelist</a>
-      <a href="#activar">7 · Activar / Desactivar</a>
+      <a href="#activar">7 · Arranque automático</a>
       <a href="#referencia">8 · Referencia rápida</a>
     </div>
   </div>
@@ -94,17 +94,10 @@ Kernel del host (bloqueo de IPs)</pre>
 
     {# ── 3. Requisito: módulo WF ─────────────────────────────────── #}
     <div class="card-panel mb-4" style="padding:20px" id="requisito-wf">
-      <h2><i class="bi bi-shield-fill-exclamation" style="color:var(--accent)"></i>3 · Requisito: módulo WF activo</h2>
-      <div class="doc-warn doc-note">
-        <strong>WardNode WF debe estar instalado y activo</strong> antes de activar el módulo CrowdSec. El script de instalación del agente WF (<code>host-agent/install.sh</code>) instala también CrowdSec en el host (desactivado por defecto).<br><br>
-        Si el módulo WF se desactiva posteriormente, CrowdSec queda sin la infraestructura de red gestionada y las decisiones de ban pueden no aplicarse correctamente.
+      <h2><i class="bi bi-shield-fill-exclamation" style="color:var(--accent)"></i>3 · Relación con WardNode WF</h2>
+      <div class="doc-note">
+        CrowdSec arranca con el despliegue y <strong>no depende</strong> de que WardNode WF esté activo: el bouncer aplica sus bans en nftables, en paralelo a UFW. WardNode WF es el único módulo que se activa desde el panel; se recomienda activarlo e inicializar UFW (default deny incoming) para completar la protección del host.
       </div>
-      <p>Para activar WardNode CrowdSec por primera vez:</p>
-      <ol>
-        <li>Instalar y activar el módulo WF.</li>
-        <li>Completar la inicialización del firewall (paso obligatorio en WF).</li>
-        <li>Activar el módulo CrowdSec desde este panel.</li>
-      </ol>
     </div>
 
     {# ── 4. Decisiones y bans activos ────────────────────────────── #}
@@ -149,21 +142,12 @@ Kernel del host (bloqueo de IPs)</pre>
 
     {# ── 7. Activar / Desactivar ─────────────────────────────────── #}
     <div class="card-panel mb-4" style="padding:20px" id="activar">
-      <h2><i class="bi bi-power" style="color:var(--accent)"></i>7 · Activar / Desactivar</h2>
-      <table>
-        <thead><tr><th>Acción</th><th>Efecto</th></tr></thead>
-        <tbody>
-          <tr>
-            <td><strong>Activar</strong></td>
-            <td>Levanta los contenedores <code>wardnode-crowdsec</code> y <code>wardnode-crowdsec-bouncer</code>. CrowdSec empieza a analizar logs y aplicar decisiones inmediatamente.</td>
-          </tr>
-          <tr>
-            <td><strong>Desactivar</strong></td>
-            <td>Detiene ambos contenedores. La protección CrowdSec queda inactiva. Las reglas nftables activas son retiradas por el bouncer al detenerse.</td>
-          </tr>
-        </tbody>
-      </table>
-      <p>Al <strong>reactivar</strong>, CrowdSec retoma el análisis desde donde lo dejó — los logs acumulados mientras estuvo inactivo no se procesan retroactivamente, pero el historial de decisiones previas sigue disponible.</p>
+      <h2><i class="bi bi-power" style="color:var(--accent)"></i>7 · Arranque automático</h2>
+      <p>Los contenedores <code>wardnode-crowdsec</code> y <code>wardnode-crowdsec-bouncer</code> se crean con el despliegue (<code>deploy-vps.sh</code>) y tienen <code>restart: unless-stopped</code>: arrancan con el host y se recuperan solos. No hay botones de activar/desactivar en el panel.</p>
+      <ul>
+        <li><strong>Bouncer key:</strong> vive en <code>.env.prod</code> como <code>WARDNODE_DDOS_BOUNCER_KEY</code>. Si falta, <code>deploy-vps.sh</code> la genera y registra el bouncer <code>wardnode</code> en el LAPI.</li>
+        <li><strong>Servicio caído:</strong> reinícialo desde Gestión de Contenedores. Si el bouncer no autentica (403), vuelve a ejecutar <code>deploy-vps.sh</code>, que reconcilia la key.</li>
+      </ul>
     </div>
 
     {# ── 8. Referencia rápida ────────────────────────────────────── #}
@@ -172,13 +156,12 @@ Kernel del host (bloqueo de IPs)</pre>
       <table>
         <thead><tr><th>Acción</th><th>Dónde</th></tr></thead>
         <tbody>
-          <tr><td>Activar protección CrowdSec</td><td>Panel CrowdSec → Botón "Activar"</td></tr>
           <tr><td>Ver bans activos</td><td>Panel CrowdSec → Lista de decisiones</td></tr>
           <tr><td>Banear IP manualmente</td><td>Panel CrowdSec → Formulario "Ban manual"</td></tr>
           <tr><td>Desbanear IP</td><td>Panel CrowdSec → Lista de decisiones → ícono desbanear</td></tr>
           <tr><td>Añadir IP a whitelist</td><td>Panel CrowdSec → Sección "Safe-IPs" → Añadir IP</td></tr>
           <tr><td>Eliminar IP de whitelist</td><td>Panel CrowdSec → Sección "Safe-IPs" → ícono eliminar</td></tr>
-          <tr><td>Desactivar protección</td><td>Panel CrowdSec → Botón "Desactivar"</td></tr>
+          <tr><td>Reiniciar CrowdSec / bouncer</td><td>Gestión de Contenedores → Reiniciar</td></tr>
         </tbody>
       </table>
     </div>

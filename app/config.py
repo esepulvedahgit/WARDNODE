@@ -10,6 +10,9 @@ class Config:
     WARDNODE_SECRET_KEY = os.getenv("WARDNODE_SECRET_KEY", "")
     NGINX_CONTAINER_NAME = os.getenv("NGINX_CONTAINER_NAME", "wardnode-proxy")
     WN_CONSOLE_URL = os.getenv("WN_CONSOLE_URL", "http://console:5000")
+    # URL de Grafana vista desde la consola y desde el proxy (ambos comparten red):
+    # VPS (network_mode host) → 127.0.0.1:3000; dev (bridge) → http://wardnode-grafana:3000.
+    WARDNODE_GRAFANA_URL = os.getenv("WARDNODE_GRAFANA_URL", "http://127.0.0.1:3000")
     WTF_CSRF_TIME_LIMIT = 3600
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Strict"

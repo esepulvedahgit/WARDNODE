@@ -17,22 +17,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-ARG DOCKER_VERSION=27.5.1
-ARG DOCKER_COMPOSE_VERSION=v2.32.4
-
-# Install only: ca-certificates (TLS) + curl (download binaries, then removed)
-# Docker CLI: static binary — no daemon, no containerd, no runc
+# Sin Docker CLI ni Compose: la consola habla con Docker solo vía el SDK de
+# Python (paquete `docker`). Todos los contenedores los levanta deploy-vps.sh.
+# apt-get upgrade aplica los parches de seguridad de Debian publicados después
+# de la imagen base (lo exige el escaneo de Trivy en CI).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
-    && ARCH=$(uname -m) \
-    && curl -fsSL "https://download.docker.com/linux/static/stable/${ARCH}/docker-${DOCKER_VERSION}.tgz" \
-         | tar -xz --strip-components=1 -C /usr/local/bin/ docker/docker \
-    && mkdir -p /usr/local/lib/docker/cli-plugins \
-    && curl -fsSL "https://github.com/docker/compose/releases/download/${DOCKER_COMPOSE_VERSION}/docker-compose-linux-${ARCH}" \
-         -o /usr/local/lib/docker/cli-plugins/docker-compose \
-    && chmod +x /usr/local/lib/docker/cli-plugins/docker-compose \
-    && apt-get purge -y curl \
-    && apt-get autoremove -y \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 1500 wardnode 2>/dev/null || true
 

@@ -128,6 +128,24 @@
     </div>
   </div>
 
+  {# ── Acceso directo al puerto de la consola: /obs/ no existe fuera del proxy ── #}
+  {% if not via_proxy %}
+  <div style="border:1px solid #fed7aa;border-radius:8px;padding:40px 24px;text-align:center;background:#fff7ed;color:#92400e">
+    <i class="bi bi-signpost-split" style="font-size:36px;display:block;margin-bottom:12px;color:#f97316"></i>
+    <p style="font-size:14px;margin:0 0 6px;font-weight:600">Grafana solo se muestra al entrar por el dominio del panel</p>
+    <p style="font-size:12px;margin:0 auto;max-width:560px;line-height:1.6">
+      Estás accediendo directo al puerto de la consola, y la ruta <code>/obs/</code> la sirve el proxy WardNode.
+      {% if console_domain %}
+        Abre la consola desde <strong>{{ console_domain }}</strong> (a través del proxy) para ver los dashboards.
+      {% else %}
+        Configura el dominio de acceso en
+        <a href="{{ url_for('proxy.settings') }}" style="color:#c2410c">Ajustes → Acceso al panel</a>
+        y entra desde ese dominio para ver los dashboards.
+      {% endif %}
+    </p>
+  </div>
+  {% else %}
+
   {# ── Grafana embebido — solo se monta en el DOM cuando el HTTP probe confirma ready ── #}
   <template x-if="grafanaOk === true && grafanaReady === true">
     <div style="border:1px solid var(--border-color);border-radius:8px;overflow:hidden;height:calc(100vh - 240px);min-height:400px">
@@ -172,6 +190,7 @@
       <p style="font-size:12px;margin:0">Inicia los servicios de observabilidad para ver los dashboards aquí.</p>
     </div>
   </div>
+  {% endif %}{# via_proxy #}
 
   {# ── Info colapsable ── #}
   <details style="margin-top:16px">
@@ -425,7 +444,7 @@ function obsRestart() {
         const body = new FormData();
         body.append('csrf_token', document.querySelector("meta[name='csrf-token']").content);
         if (this.resetWaf) body.append('reset_waf_data', '1');
-        const r = await fetch('{{ url_for("modules.obs_activate") }}', {
+        const r = await fetch('{{ url_for("modules.obs_restart") }}', {
           method: 'POST',
           headers: { 'X-CSRFToken': document.querySelector("meta[name='csrf-token']").content },
           body,

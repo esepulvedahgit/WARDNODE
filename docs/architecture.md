@@ -45,14 +45,15 @@ CS reutiliza el mismo socket/agente para consultar CrowdSec, listar decisiones, 
 
 ## OBS
 
-WardNode OBS no usa el socket WF. La consola usa Docker SDK y Docker CLI contra `/var/run/docker.sock` para gestionar contenedores del perfil `obs`:
+WardNode OBS no usa el socket WF. Sus contenedores arrancan con el despliegue (sin perfiles de compose) y tienen `restart: unless-stopped`:
 
 - `wardnode-loki`
 - `wardnode-grafana`
 - `wardnode-alloy`
 - `wardnode-prometheus`
+- `wardnode-nginx-exporter`
 
-Si los contenedores ya existen, se arrancan con Docker SDK. Si no existen, se ejecuta `docker compose -f docker-compose.vps.yml --profile obs up -d --no-build` desde el directorio indicado por `WARDNODE_PROJECT_DIR`.
+La consola no crea contenedores ni ejecuta `docker compose`: solo consulta su estado y, desde «Reiniciar servicios», arranca con Docker SDK los que estén detenidos. Lo mismo aplica a CrowdSec (`wardnode-crowdsec`, `wardnode-crowdsec-bouncer`).
 
 Alloy recolecta logs de Nginx, ModSecurity y CrowdSec hacia Loki. Tambien expone metricas del host mediante `prometheus.exporter.unix` y las envia a Prometheus con `remote_write`. Grafana se sirve bajo `/obs/` a traves del proxy; la consola inyecta `obs.conf` en el contenedor proxy y recarga Nginx.
 

@@ -2,66 +2,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
-from app.models import AppConfig, ROLE_ADMIN, ROLE_OPERATOR, ROLE_READER
-
-
-def test_obs_activate_starts_only_obs_services(client, login_as, monkeypatch, tmp_path):
-    login_as()
-    AppConfig.set("module_wf_enabled", "1")  # gate: WF debe estar activo
-    monkeypatch.setattr("app.modules.socket_client.ufw_is_operational", lambda **kw: True)
-    compose_file = tmp_path / "docker-compose.vps.yml"
-    compose_file.write_text("services: {}\n")
-
-    state = {"created": False, "cmd": None, "cwd": None}
-
-    class NotFound(Exception):
-        pass
-
-    class ImageNotFound(Exception):
-        pass
-
-    class FakeContainers:
-        def get(self, name):
-            if not state["created"]:
-                raise NotFound(name)
-            return SimpleNamespace(status="running")
-
-    class FakeImages:
-        """Simula que todas las imágenes OBS están presentes localmente."""
-        def get(self, ref):
-            return SimpleNamespace(id=ref)
-
-    fake_docker = SimpleNamespace(
-        from_env=lambda: SimpleNamespace(containers=FakeContainers(), images=FakeImages()),
-        errors=SimpleNamespace(NotFound=NotFound, ImageNotFound=ImageNotFound),
-    )
-
-    def fake_run(cmd, **kwargs):
-        state["created"] = True
-        state["cmd"] = cmd
-        state["cwd"] = kwargs.get("cwd")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setitem(sys.modules, "docker", fake_docker)
-    monkeypatch.setenv("WARDNODE_PROJECT_DIR", str(tmp_path))
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    monkeypatch.setattr("app.modules.routes._inject_obs_nginx_conf", lambda client: True)
-    monkeypatch.setattr("app.proxy.services.render_nginx_configs", lambda: [])
-    monkeypatch.setattr("app.proxy.geoip_blocklist.reload_nginx", lambda: (True, ""))
-
-    response = client.post("/modules/obs/activate")
-
-    assert response.status_code == 200
-    assert response.json == {"ok": True}
-    assert state["cwd"] == str(tmp_path)
-    assert "--no-deps" in state["cmd"]
-    assert "--no-recreate" in state["cmd"]
-    # Solo Grafana (visualización): Loki/Alloy/Prometheus arrancan siempre con el stack base.
-    assert state["cmd"][-1] == "grafana"
-    assert "loki" not in state["cmd"]
-    assert "alloy" not in state["cmd"]
-    assert "prometheus" not in state["cmd"]
-    assert "nginx-exporter" not in state["cmd"]
+from app.models import AppConfig, ROLE_OPERATOR, ROLE_READER
 
 
 def test_obs_fullscreen_renders_minimal_embedded_view(client, login_as):
@@ -202,99 +143,7 @@ def test_obs_grafana_ready_requires_module(client, login_as):
 
 
 
-def test_obs_activate_handles_docker_unavailable(client, login_as, monkeypatch):
-    login_as()
-    AppConfig.set("module_wf_enabled", "1")  # gate: WF debe estar activo
-    monkeypatch.setattr("app.modules.socket_client.ufw_is_operational", lambda **kw: True)
-
-    def fail_from_env():
-        raise Exception("Docker daemon not available")
-
-    fake_docker = SimpleNamespace(
-        from_env=fail_from_env,
-        errors=SimpleNamespace(NotFound=Exception),
-    )
-    monkeypatch.setitem(sys.modules, "docker", fake_docker)
-
-    response = client.post("/modules/obs/activate")
-
-    assert response.status_code == 500
-    data = response.get_json()
-    assert data["ok"] is False
-    assert data["step"] == "docker"
-
-
-def test_obs_activate_missing_project_dir(client, login_as, monkeypatch):
-    login_as()
-    AppConfig.set("module_wf_enabled", "1")  # gate: WF debe estar activo
-    monkeypatch.setattr("app.modules.socket_client.ufw_is_operational", lambda **kw: True)
-
-    class NotFound(Exception):
-        pass
-
-    class FakeContainersNotFound:
-        def get(self, name):
-            raise NotFound(name)
-
-    fake_docker = SimpleNamespace(
-        from_env=lambda: SimpleNamespace(containers=FakeContainersNotFound()),
-        errors=SimpleNamespace(NotFound=NotFound),
-    )
-    monkeypatch.setitem(sys.modules, "docker", fake_docker)
-    monkeypatch.delenv("WARDNODE_PROJECT_DIR", raising=False)
-
-    response = client.post("/modules/obs/activate")
-
-    assert response.status_code == 500
-    data = response.get_json()
-    assert data["ok"] is False
-    assert data["step"] == "compose"
-    assert "WARDNODE_PROJECT_DIR" in data["error"]
-
-
 # ── Tests de gate de dependencia (WF requerido) ───────────────────────────────
-
-def test_obs_activate_blocked_without_wf(client, login_as, monkeypatch):
-    """obs_activate debe rechazar la petición si WF no está activo."""
-    login_as()
-    AppConfig.set("module_wf_enabled", "0")
-
-    fake_docker = SimpleNamespace(
-        from_env=lambda: SimpleNamespace(containers=SimpleNamespace(get=lambda n: None)),
-        errors=SimpleNamespace(NotFound=Exception, ImageNotFound=Exception),
-    )
-    monkeypatch.setitem(sys.modules, "docker", fake_docker)
-
-    response = client.post("/modules/obs/activate")
-
-    assert response.status_code == 400
-    data = response.get_json()
-    assert data["ok"] is False
-    assert data["step"] == "dependency"
-    assert "WF" in data["error"] or "wf" in data["error"].lower()
-    # OBS no debe haberse activado
-    assert AppConfig.get("module_obs_enabled") != "1"
-
-
-def test_ddos_activate_blocked_without_wf(client, login_as, monkeypatch):
-    """ddos_activate debe rechazar la petición si WF no está activo."""
-    login_as()
-    AppConfig.set("module_wf_enabled", "0")
-
-    fake_docker = SimpleNamespace(
-        from_env=lambda: SimpleNamespace(containers=SimpleNamespace(get=lambda n: None)),
-        errors=SimpleNamespace(NotFound=Exception, ImageNotFound=Exception),
-    )
-    monkeypatch.setitem(sys.modules, "docker", fake_docker)
-
-    response = client.post("/modules/ddos/activate")
-
-    assert response.status_code == 400
-    data = response.get_json()
-    assert data["ok"] is False
-    assert data["step"] == "dependency"
-    assert AppConfig.get("module_ddos_enabled") != "1"
-
 
 def test_soc_toggle_blocked_without_wf(client, login_as):
     """toggle de SOC debe no activar el módulo si WF no está activo."""
@@ -308,7 +157,7 @@ def test_soc_toggle_blocked_without_wf(client, login_as):
 
 
 def test_modules_index_locked_cards_without_wf(client, login_as):
-    """La página de módulos muestra tarjetas bloqueadas para obs/soc/ddos cuando WF está inactivo."""
+    """Sin WF solo SOC aparece bloqueada: OBS y CrowdSec son servicios del sistema."""
     login_as()
     AppConfig.set("module_wf_enabled", "0")
 
@@ -316,44 +165,13 @@ def test_modules_index_locked_cards_without_wf(client, login_as):
 
     assert response.status_code == 200
     body = response.get_data(as_text=True)
-    # El aviso de bloqueo debe aparecer 3 veces (obs, soc, ddos)
-    assert body.count("Requiere WardNode WF activo") == 3
+    # Solo SOC depende de WF (OBS y CrowdSec arrancan con el despliegue)
+    assert body.count("Requiere WardNode WF activo") == 1
     # El botón Activar debe estar deshabilitado en las tarjetas bloqueadas
     assert "cursor:not-allowed" in body
 
 
 # ── Tests del gate de UFW real (firewall activo en el host) ───────────────────
-
-def test_obs_activate_blocked_when_ufw_not_operational(client, login_as, monkeypatch):
-    """obs_activate rechaza si WF está habilitado pero UFW no está activo en el host."""
-    login_as()
-    AppConfig.set("module_wf_enabled", "1")
-    monkeypatch.setattr("app.modules.socket_client.ufw_is_operational", lambda **kw: False)
-
-    response = client.post("/modules/obs/activate")
-
-    assert response.status_code == 400
-    data = response.get_json()
-    assert data["ok"] is False
-    assert data["step"] == "firewall"
-    assert "UFW" in data["error"]
-    assert AppConfig.get("module_obs_enabled") != "1"
-
-
-def test_ddos_activate_blocked_when_ufw_not_operational(client, login_as, monkeypatch):
-    """ddos_activate rechaza si WF está habilitado pero UFW no está activo en el host."""
-    login_as()
-    AppConfig.set("module_wf_enabled", "1")
-    monkeypatch.setattr("app.modules.socket_client.ufw_is_operational", lambda **kw: False)
-
-    response = client.post("/modules/ddos/activate")
-
-    assert response.status_code == 400
-    data = response.get_json()
-    assert data["ok"] is False
-    assert data["step"] == "firewall"
-    assert AppConfig.get("module_ddos_enabled") != "1"
-
 
 def test_soc_toggle_blocked_when_ufw_not_operational(client, login_as, monkeypatch):
     """toggle de SOC rechaza si WF está habilitado pero UFW no está activo en el host."""
@@ -365,23 +183,6 @@ def test_soc_toggle_blocked_when_ufw_not_operational(client, login_as, monkeypat
 
     assert response.status_code == 302  # redirige con flash de advertencia
     assert AppConfig.get("module_soc_enabled") != "1"
-
-
-def test_obs_activate_dependency_gate_wins_over_firewall_gate(client, login_as, monkeypatch):
-    """El gate de dependencia (WF no habilitado) tiene precedencia sobre el gate de firewall."""
-    login_as()
-    AppConfig.set("module_wf_enabled", "0")
-    # ufw_is_operational nunca debería llamarse — el gate de dependencia para antes
-    monkeypatch.setattr(
-        "app.modules.socket_client.ufw_is_operational",
-        lambda **kw: (_ for _ in ()).throw(AssertionError("No debería llamarse ufw_is_operational"))
-    )
-
-    response = client.post("/modules/obs/activate")
-
-    assert response.status_code == 400
-    data = response.get_json()
-    assert data["step"] == "dependency"
 
 
 def test_ufw_is_operational_fail_closed_on_unreachable_agent(monkeypatch):
@@ -490,12 +291,6 @@ def test_ddos_index_operator_not_forbidden(client, login_as):
     assert r.status_code != 403  # rol pasa; el módulo puede redirigir si no está activo
 
 
-def test_ddos_activate_denied_operator(client, login_as):
-    login_as(role=ROLE_OPERATOR)
-    r = client.post("/modules/ddos/activate")
-    assert r.status_code in (302, 403)
-
-
 def test_sys_docs_renders(client, login_as):
     login_as()
     r = client.get("/modules/sys/docs")
@@ -523,3 +318,171 @@ def test_sys_docs_denied_reader(client, login_as):
     login_as(role=ROLE_READER)
     r = client.get("/modules/sys/docs")
     assert r.status_code in (302, 403)
+
+
+# ── Servicios de sistema (OBS / CrowdSec arrancan con el despliegue) ──────────
+
+def test_obs_and_ddos_cannot_be_toggled_from_panel(client, login_as):
+    """OBS y CrowdSec no se activan/desactivan desde el panel."""
+    login_as()
+    for mid, key in (("obs", "module_obs_enabled"), ("ddos", "module_ddos_enabled")):
+        AppConfig.set(key, "1")
+        r = client.post(f"/modules/{mid}/toggle")
+        assert r.status_code == 302
+        assert AppConfig.get(key) == "1"  # no se desactivó
+
+        AppConfig.set(key, "0")
+        r = client.post(f"/modules/{mid}/toggle")
+        assert r.status_code == 302
+        assert AppConfig.get(key) == "0"  # tampoco se activa por toggle
+
+
+def test_activation_routes_removed(client, login_as):
+    """Las rutas que levantaban contenedores desde el panel ya no existen."""
+    login_as()
+    for path in ("/modules/obs/activate", "/modules/ddos/activate", "/modules/ddos/deactivate"):
+        assert client.post(path).status_code in (404, 405)
+
+
+def test_ensure_system_modules_enabled_is_idempotent(app):
+    from app.modules.routes import ensure_system_modules_enabled
+
+    with app.app_context():
+        AppConfig.set("module_obs_enabled", "0")
+        AppConfig.set("module_ddos_enabled", None)
+        AppConfig.set("module_soc_enabled", "0")
+        AppConfig.set("module_wf_enabled", "0")
+
+        assert sorted(ensure_system_modules_enabled()) == ["ddos", "obs"]
+        assert AppConfig.get("module_obs_enabled") == "1"
+        assert AppConfig.get("module_ddos_enabled") == "1"
+        # WF y SOC no se tocan: siguen siendo opt-in
+        assert AppConfig.get("module_wf_enabled") == "0"
+        assert AppConfig.get("module_soc_enabled") == "0"
+
+        assert ensure_system_modules_enabled() == []
+
+
+def test_modules_index_shows_only_wf_activation(client, login_as):
+    """OBS y CrowdSec se muestran como servicios del sistema, sin botón Activar."""
+    login_as()
+    AppConfig.set("module_obs_enabled", "1")
+    AppConfig.set("module_ddos_enabled", "1")
+    AppConfig.set("module_wf_enabled", "0")
+
+    body = client.get("/modules/").get_data(as_text=True)
+
+    assert body.count("servicio del sistema") == 2
+    assert "/modules/obs/toggle" not in body
+    assert "/modules/ddos/toggle" not in body
+    assert "/modules/wf/toggle" in body
+    assert "obs/activate" not in body and "ddos/activate" not in body
+
+
+def _fake_docker_with(containers):
+    class NotFound(Exception):
+        pass
+
+    class FakeContainers:
+        def get(self, name):
+            if name not in containers:
+                raise NotFound(name)
+            return containers[name]
+
+    return SimpleNamespace(
+        from_env=lambda: SimpleNamespace(containers=FakeContainers()),
+        errors=SimpleNamespace(NotFound=NotFound),
+    )
+
+
+def test_obs_restart_starts_stopped_containers_without_compose(client, login_as, monkeypatch):
+    login_as()
+    AppConfig.set("module_obs_enabled", "1")
+
+    from app.modules.routes import _OBS_CONTAINERS
+
+    started = []
+
+    class FakeContainer:
+        def __init__(self, name, status):
+            self.name, self.status = name, status
+
+        def start(self):
+            started.append(self.name)
+            self.status = "running"
+
+    containers = {n: FakeContainer(n, "running") for n in _OBS_CONTAINERS}
+    containers["wardnode-grafana"].status = "exited"
+
+    def no_subprocess(*a, **kw):
+        raise AssertionError("obs_restart no debe ejecutar docker compose")
+
+    monkeypatch.setitem(sys.modules, "docker", _fake_docker_with(containers))
+    monkeypatch.setattr(subprocess, "run", no_subprocess)
+    monkeypatch.setattr("app.modules.routes._grafana_http_ready", lambda timeout=2.0: True)
+    monkeypatch.setattr("app.modules.routes._inject_obs_nginx_conf", lambda client: True)
+    monkeypatch.setattr("app.proxy.services.render_nginx_configs", lambda: [])
+    monkeypatch.setattr("app.proxy.geoip_blocklist.reload_nginx", lambda: (True, ""))
+
+    r = client.post("/modules/obs/restart")
+
+    assert r.status_code == 200
+    assert r.json == {"ok": True}
+    assert started == ["wardnode-grafana"]
+
+
+def test_obs_restart_reports_missing_container(client, login_as, monkeypatch):
+    login_as()
+    AppConfig.set("module_obs_enabled", "1")
+    monkeypatch.setitem(sys.modules, "docker", _fake_docker_with({}))
+
+    r = client.post("/modules/obs/restart")
+
+    assert r.status_code == 500
+    data = r.get_json()
+    assert data["ok"] is False
+    assert data["step"] == "containers"
+    assert "deploy-vps.sh" in data["error"]
+
+
+def test_obs_restart_handles_docker_unavailable(client, login_as, monkeypatch):
+    login_as()
+    AppConfig.set("module_obs_enabled", "1")
+
+    def fail_from_env():
+        raise Exception("Docker daemon not available")
+
+    monkeypatch.setitem(sys.modules, "docker",
+                        SimpleNamespace(from_env=fail_from_env, errors=SimpleNamespace(NotFound=Exception)))
+
+    r = client.post("/modules/obs/restart")
+
+    assert r.status_code == 500
+    assert r.get_json()["step"] == "docker"
+
+
+def test_obs_restart_denied_operator(client, login_as):
+    login_as(role=ROLE_OPERATOR)
+    r = client.post("/modules/obs/restart")
+    assert r.status_code in (302, 403)
+
+
+def test_obs_index_direct_access_shows_notice_instead_of_iframe(client, login_as):
+    """Entrando directo al puerto de la consola (sin proxy) /obs/ no existe: aviso, no iframe."""
+    login_as()
+    AppConfig.set("module_obs_enabled", "1")
+
+    body = client.get("/modules/obs/").get_data(as_text=True)
+
+    assert "Grafana solo se muestra al entrar por el dominio del panel" in body
+    assert 'src="/obs/"' not in body
+
+
+def test_obs_index_via_proxy_embeds_grafana(client, login_as):
+    login_as()
+    AppConfig.set("module_obs_enabled", "1")
+
+    body = client.get("/modules/obs/", headers={"X-Real-IP": "203.0.113.7"}).get_data(as_text=True)
+
+    assert 'src="/obs/"' in body
+    assert "Grafana solo se muestra al entrar por el dominio del panel" not in body

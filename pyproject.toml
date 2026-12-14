@@ -25,3 +25,22 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+# ── Calidad y seguridad estática (lo ejecuta .github/workflows/security.yml) ──
+[tool.ruff]
+target-version = "py312"
+extend-exclude = ["generated", "instance", "data"]
+
+[tool.ruff.lint]
+# E4/E7/E9 + F: errores reales (sintaxis, nombres indefinidos, imports y
+# variables sin usar, comparaciones inválidas). El análisis de seguridad lo
+# hace bandit (ver [tool.bandit]); no se duplica aquí con las reglas S.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.bandit]
+# Los tests usan assert y contraseñas de prueba por diseño.
+exclude_dirs = ["tests", "migrations", "generated", "instance", ".venv", "venv"]
+
+[tool.ruff.lint.per-file-ignores]
+# Imports agrupados por sección dentro del archivo de tests, a propósito.
+"tests/test_security.py" = ["E402"]

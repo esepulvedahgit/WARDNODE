@@ -1,0 +1,24 @@
+# Excepciones revisadas para Trivy (lo lee .github/workflows/security.yml).
+# Cada entrada debe llevar su justificación. No agregues CVEs aquí para
+# "hacer pasar" el CI: actualiza la dependencia o la imagen base.
+
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - "Dockerfile"
+    statement: >-
+      La consola corre como root para escribir en los volúmenes compartidos con
+      el proxy (generated/, certs/) y en /app/data. Pendiente: pasar a un usuario
+      sin privilegios ajustando el dueño de esos volúmenes.
+  - id: DS-0002
+    paths:
+      - "proxy/Dockerfile"
+    statement: >-
+      Nginx usa network_mode host y abre los puertos 80/443 del host; necesita
+      root (o CAP_NET_BIND_SERVICE) para enlazarlos. Los workers bajan de privilegio.
+  - id: DS-0002
+    paths:
+      - "crowdsec/Dockerfile"
+    statement: >-
+      El bouncer de CrowdSec administra reglas nftables del host (NET_ADMIN);
+      requiere root por diseño.

@@ -12,10 +12,8 @@ Cubre:
 import json
 import socket
 import threading
-import time
 from datetime import datetime, timezone
 
-import pytest
 
 from app.models import ROLE_ADMIN
 
@@ -220,7 +218,7 @@ class TestCursors:
 
     def test_no_historical_redelivery_after_bootstrap(self, app):
         """Tras bootstrap, las filas previas NO se reenvían."""
-        from app.proxy.syslog_worker import _bootstrap_cursor, _get_cursor
+        from app.proxy.syslog_worker import _bootstrap_cursor
         from app.models import ModSecRawLog
 
         with app.app_context():

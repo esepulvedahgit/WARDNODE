@@ -63,90 +63,6 @@
           </div>
         </div>
 
-        {# ── Overlay de carga para activación DDoS/CrowdSec ── #}
-        {% elif module.id == 'ddos' and not enabled %}
-        <div x-data="ddosActivate()" style="display:contents">
-          <div x-show="running" x-cloak
-               style="position:absolute;inset:0;background:rgba(255,255,255,0.95);border-radius:inherit;z-index:10;
-                      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:28px">
-            <div class="spinner-border" style="color:#15803d;width:28px;height:28px"></div>
-            <p style="font-size:12px;font-weight:600;margin:0;color:var(--text-primary);text-align:center" x-text="stepText"></p>
-            <p style="font-size:11px;color:var(--text-muted);margin:0;text-align:center;max-width:220px">
-              El primer arranque descarga la imagen CrowdSec y puede tardar hasta 90 s.
-            </p>
-          </div>
-
-          <div class="card-panel-body" style="padding:24px">
-            <div style="display:flex;align-items:flex-start;gap:16px">
-              <div style="width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;
-                          background:var(--bg-subtle);color:var(--text-muted);border:1px solid var(--border-color)">
-                <i class="bi {{ module.icon }}" style="font-size:20px"></i>
-              </div>
-              <div style="flex:1;min-width:0">
-                <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-                  <h2 style="font-size:15px;font-weight:600;margin:0">{{ module.name }}</h2>
-                  <span class="badge-mode badge-off" style="font-size:10px">inactivo</span>
-                </div>
-                <p style="font-size:12px;color:var(--text-secondary);margin:0 0 12px 0;line-height:1.5">{{ module.description }}</p>
-                <div x-show="errorMsg" x-cloak
-                     style="background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:8px 10px;margin-bottom:10px;font-size:11px;color:var(--c-danger);line-height:1.5">
-                  <p style="margin:0 0 3px 0;font-weight:600" x-text="errorStep ? 'Error en: ' + errorStep : 'Error al activar'"></p>
-                  <p style="margin:0;word-break:break-word" x-text="errorMsg"></p>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <button @click="activate()" :disabled="running"
-                          class="btn btn-sm btn-outline-secondary" style="font-size:12px">
-                    <i x-show="!running" class="bi bi-toggle-off me-1"></i>
-                    <span x-text="running ? 'Activando…' : 'Activar'"></span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {# ── Overlay de carga para activación OBS ── #}
-        {% elif module.id == 'obs' and not enabled %}
-        <div x-data="obsActivate()" style="display:contents">
-          <div x-show="running" x-cloak
-               style="position:absolute;inset:0;background:rgba(255,255,255,0.95);border-radius:inherit;z-index:10;
-                      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:28px">
-            <div class="spinner-border" style="color:var(--accent);width:28px;height:28px"></div>
-            <p style="font-size:12px;font-weight:600;margin:0;color:var(--text-primary);text-align:center" x-text="stepText"></p>
-            <p style="font-size:11px;color:var(--text-muted);margin:0;text-align:center;max-width:220px">
-              El primer arranque descarga imágenes y puede tardar hasta 90 s.
-            </p>
-          </div>
-
-          <div class="card-panel-body" style="padding:24px">
-            <div style="display:flex;align-items:flex-start;gap:16px">
-              <div style="width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;
-                          background:var(--bg-subtle);color:var(--text-muted);border:1px solid var(--border-color)">
-                <i class="bi {{ module.icon }}" style="font-size:20px"></i>
-              </div>
-              <div style="flex:1;min-width:0">
-                <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-                  <h2 style="font-size:15px;font-weight:600;margin:0">{{ module.name }}</h2>
-                  <span class="badge-mode badge-off" style="font-size:10px">inactivo</span>
-                </div>
-                <p style="font-size:12px;color:var(--text-secondary);margin:0 0 12px 0;line-height:1.5">{{ module.description }}</p>
-                <div x-show="errorMsg" x-cloak
-                     style="background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:8px 10px;margin-bottom:10px;font-size:11px;color:var(--c-danger);line-height:1.5">
-                  <p style="margin:0 0 3px 0;font-weight:600" x-text="errorStep ? 'Error en: ' + errorStep : 'Error al activar'"></p>
-                  <p style="margin:0;word-break:break-word" x-text="errorMsg"></p>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <button @click="activate()" :disabled="running"
-                          class="btn btn-sm btn-outline-secondary" style="font-size:12px">
-                    <i x-show="!running" class="bi bi-toggle-off me-1"></i>
-                    <span x-text="running ? 'Activando…' : 'Activar'"></span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
         {% else %}
 
         <div class="card-panel-body" style="padding:24px">
@@ -156,15 +72,31 @@
               <i class="bi {{ module.icon }}" style="font-size:20px"></i>
             </div>
             <div style="flex:1;min-width:0">
-              <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">
                 <h2 style="font-size:15px;font-weight:600;margin:0">{{ module.name }}</h2>
                 {% if enabled %}
                   <span class="badge-mode badge-block" style="background:#f0fdf4;color:#166534;border-color:#bbf7d0;font-size:10px">activo</span>
                 {% else %}
                   <span class="badge-mode badge-off" style="font-size:10px">inactivo</span>
                 {% endif %}
+                {% if module.system %}
+                  <span class="badge-mode" style="background:var(--bg-subtle);color:var(--text-secondary);border:1px solid var(--border-color);font-size:10px">servicio del sistema</span>
+                {% endif %}
               </div>
               <p style="font-size:12px;color:var(--text-secondary);margin:0 0 12px 0;line-height:1.5">{{ module.description }}</p>
+
+              {% if module.system %}
+              <p style="margin:0 0 14px 0;background:var(--bg-subtle);border:1px solid var(--border-color);border-radius:8px;padding:9px 12px;font-size:11px;line-height:1.6;color:var(--text-secondary)">
+                <i class="bi bi-info-circle me-1" style="color:var(--accent)"></i>
+                {% if enabled %}
+                Sus contenedores arrancan automáticamente con el despliegue y se reinician solos.
+                No requiere activación desde el panel.
+                {% else %}
+                Se habilita automáticamente al arrancar la consola (<code>flask db-setup</code>).
+                Si sigue inactivo, vuelve a ejecutar <code>deploy-vps.sh</code> en el host.
+                {% endif %}
+              </p>
+              {% endif %}
 
               {% if module.id == 'wf' %}
               <div style="background:var(--bg-subtle);border:1px solid var(--border-color);border-radius:8px;padding:11px 13px;margin-bottom:14px;font-size:11px;line-height:1.6">
@@ -217,6 +149,7 @@ sudo rm -rf /run/wardnode</pre>
                   <i class="bi bi-arrow-right-circle me-1"></i>Abrir
                 </a>
                 {% endif %}
+                {% if not module.system %}
                 <form method="post" action="{{ url_for('modules.toggle', name=module.id) }}">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <button type="submit" class="btn btn-sm {% if enabled %}btn-outline-danger{% else %}btn-outline-secondary{% endif %}" style="font-size:12px">
@@ -227,6 +160,7 @@ sudo rm -rf /run/wardnode</pre>
                     {% endif %}
                   </button>
                 </form>
+                {% endif %}
               </div>
             </div>
           </div>
@@ -243,116 +177,5 @@ sudo rm -rf /run/wardnode</pre>
 {% endblock %}
 
 {% block scripts %}
-<script>
-function ddosActivate() {
-  return {
-    running: false,
-    stepText: '',
-    errorMsg: '',
-    errorStep: '',
-    _phases: [
-      { delay: 0,     text: 'Verificando contenedores existentes…' },
-      { delay: 4000,  text: 'Iniciando CrowdSec…' },
-      { delay: 15000, text: 'Esperando que CrowdSec arranque…' },
-      { delay: 30000, text: 'Registrando bouncer key…' },
-      { delay: 50000, text: 'Iniciando firewall bouncer…' },
-      { delay: 75000, text: 'El primer arranque puede tardar — descargando imágenes…' },
-    ],
-    _timers: [],
-
-    _startPhases() {
-      this.stepText = this._phases[0].text;
-      this._phases.slice(1).forEach(p => {
-        const t = setTimeout(() => { this.stepText = p.text; }, p.delay);
-        this._timers.push(t);
-      });
-    },
-
-    _clearPhases() {
-      this._timers.forEach(t => clearTimeout(t));
-      this._timers = [];
-    },
-
-    async activate() {
-      this.running   = true;
-      this.errorMsg  = '';
-      this.errorStep = '';
-      this._startPhases();
-      try {
-        const r = await fetch('{{ url_for("modules.ddos_activate") }}', {
-          method: 'POST',
-          headers: { 'X-CSRFToken': document.querySelector("meta[name='csrf-token']").content },
-        });
-        const d = await r.json();
-        if (d.ok) {
-          window.location.reload();
-        } else {
-          this.errorMsg  = d.error || 'Error desconocido al activar el módulo.';
-          this.errorStep = d.step  || '';
-        }
-      } catch(e) {
-        this.errorMsg = 'Error de red al contactar el servidor.';
-      }
-      this._clearPhases();
-      this.running = false;
-    },
-  };
-}
-
-function obsActivate() {
-  return {
-    running: false,
-    stepText: '',
-    errorMsg: '',
-    errorStep: '',
-    _phases: [
-      { delay: 0,    text: 'Verificando contenedores existentes…' },
-      { delay: 4000, text: 'Iniciando servicios de observabilidad…' },
-      { delay: 14000, text: 'Esperando que Loki arranque…' },
-      { delay: 30000, text: 'Esperando que Grafana arranque…' },
-      { delay: 55000, text: 'Verificando conectividad entre servicios…' },
-      { delay: 75000, text: 'El primer arranque puede tardar — por favor espera…' },
-    ],
-    _timers: [],
-
-    _startPhases() {
-      this.stepText = this._phases[0].text;
-      this._phases.slice(1).forEach(p => {
-        const t = setTimeout(() => { this.stepText = p.text; }, p.delay);
-        this._timers.push(t);
-      });
-    },
-
-    _clearPhases() {
-      this._timers.forEach(t => clearTimeout(t));
-      this._timers = [];
-    },
-
-    async activate() {
-      this.running = true;
-      this.errorMsg = '';
-      this.errorStep = '';
-      this._startPhases();
-      try {
-        const r = await fetch('{{ url_for("modules.obs_activate") }}', {
-          method: 'POST',
-          headers: { 'X-CSRFToken': document.querySelector("meta[name='csrf-token']").content },
-        });
-        const d = await r.json();
-        if (d.ok) {
-          window.location.reload();
-        } else {
-          this.errorMsg = d.error || 'Error desconocido al activar el módulo.';
-          this.errorStep = d.step || '';
-        }
-      } catch (e) {
-        this.errorMsg = 'Error de red al contactar el servidor.';
-      }
-      this._clearPhases();
-      this.running = false;
-    },
-  };
-}
-</script>
 <style>[x-cloak] { display: none !important; }</style>
 {% endblock %}

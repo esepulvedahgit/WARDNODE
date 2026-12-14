@@ -66,7 +66,7 @@ def test_create_site_and_render_nginx_config(app, tmp_path):
         site.rule_settings[0].enabled = False
         db.session.commit()
 
-        rendered = render_nginx_configs()
+        render_nginx_configs()
 
     zones = (tmp_path / "00-zones.conf").read_text(encoding="utf-8")
     content = next(tmp_path.glob("site-*.conf")).read_text(encoding="utf-8")
@@ -115,6 +115,39 @@ def test_obs_location_is_rendered_before_catch_all_location(app, tmp_path):
     assert "proxy_hide_header X-Frame-Options;" in content
     assert 'add_header X-Frame-Options "SAMEORIGIN" always;' in content
     assert content.index("location /obs/") < content.index("\n    location / {\n")
+
+
+def test_obs_location_uses_configured_upstreams(app, tmp_path):
+    """En dev (red bridge) Grafana y la consola se alcanzan por nombre de servicio."""
+    app.config["PROXY_CONFIG_DIR"] = str(tmp_path)
+    app.config["WARDNODE_GRAFANA_URL"] = "http://wardnode-grafana:3000/"
+    app.config["WN_CONSOLE_URL"] = "http://console:5000"
+
+    with app.app_context():
+        from app.extensions import db
+
+        site = Site(
+            name="Console",
+            domain="wardnode.example",
+            upstream_url="http://console:5000",
+            waf_enabled=True,
+            is_console=True,
+        )
+        db.session.add(site)
+        db.session.commit()
+        AppConfig.set("module_obs_enabled", "1")
+
+        render_nginx_configs()
+
+        from app.modules.routes import _obs_nginx_conf
+        fallback = _obs_nginx_conf()
+
+    content = next(tmp_path.glob("site-*.conf")).read_text(encoding="utf-8")
+    for conf in (content, fallback):
+        conf = " ".join(conf.split())  # el fallback alinea directivas con espacios
+        assert "proxy_pass http://wardnode-grafana:3000$request_uri;" in conf
+        assert "proxy_pass http://console:5000/modules/obs/auth;" in conf
+        assert "127.0.0.1" not in conf
 
 
 def test_obs_location_is_not_rendered_for_non_console_site(app, tmp_path):
@@ -1415,7 +1448,7 @@ def test_events_export_csv_returns_csv(client, login_as, app):
     assert ".csv" in cd
 
     body = resp.get_data(as_text=True)
-    lines = [l for l in body.splitlines() if l.strip()]
+    lines = [ln for ln in body.splitlines() if ln.strip()]
     # Cabecera + al menos 3 filas de datos
     assert len(lines) >= 4
 
@@ -1616,7 +1649,7 @@ def test_events_export_empty_returns_header_only(client, login_as, app):
     resp = client.get("/proxy/events/export.csv")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
-    lines = [l for l in body.splitlines() if l.strip()]
+    lines = [ln for ln in body.splitlines() if ln.strip()]
     assert len(lines) == 1   # solo cabecera
     assert "event_id" in lines[0]
     assert "label_source" in lines[0]
@@ -1822,7 +1855,7 @@ def test_waf_exclusion_isolated_per_site(app, tmp_path):
         from app.extensions import db
 
         site_a = _create_site_for_exclusion(db, domain="site-a.local")
-        site_b = _create_site_for_exclusion(db, domain="site-b.local")
+        _create_site_for_exclusion(db, domain="site-b.local")
         ex = WafRuleExclusion(site=site_a, rule_id=942100, comment="solo A", enabled=True)
         db.session.add(ex)
         db.session.commit()

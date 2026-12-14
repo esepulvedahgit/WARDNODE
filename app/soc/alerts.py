@@ -159,7 +159,6 @@ def _build_telegram_message(incident: SocIncident, ctx: dict) -> str:
     sev_upper = incident.severity.upper()
     ip_esc = _html.escape(incident.source_ip)
     payload = ctx.get("payload", {})
-    base_url = ctx.get("base_url", "")
     mitre = ctx.get("mitre_combined", [])
 
     lines = [
@@ -187,7 +186,7 @@ def _build_telegram_message(incident: SocIncident, ctx: dict) -> str:
     # Análisis IA
     summary = payload.get("summary", "")
     if summary:
-        lines += ["", f"🤖 <b>Análisis IA:</b>"]
+        lines += ["", "🤖 <b>Análisis IA:</b>"]
         lines.append(_html.escape(summary))
         confidence = payload.get("confidence")
         sev_sug = payload.get("severity_suggested", "")

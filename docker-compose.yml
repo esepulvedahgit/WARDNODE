@@ -8,6 +8,9 @@ services:
       WF_SOCKET_PATH: /app/sockets/wardnode-wf.sock
       # Contenedor del que se ingieren los eventos ModSecurity (WAF Events + módulo SOC)
       WARDNODE_PROXY_CONTAINER: wardnode-proxy
+      # En dev consola y proxy están en la red bridge: Grafana se alcanza por nombre
+      # (en el VPS, con network_mode host, es 127.0.0.1:3000).
+      WARDNODE_GRAFANA_URL: http://wardnode-grafana:3000
     ports:
       - "5000:5000"
     volumes:
@@ -87,6 +90,7 @@ services:
     image: grafana/alloy:latest
     container_name: wardnode-alloy
     restart: unless-stopped
+    user: root  # lectura de /var/run/docker.sock (igual que en docker-compose.vps.yml)
     mem_limit: 256m
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -97,6 +101,8 @@ services:
       - /etc/alloy/config.alloy
     volumes:
       - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # discovery.docker: localiza el contenedor proxy para leer sus logs ModSecurity
+      - /var/run/docker.sock:/var/run/docker.sock:ro
       - alloy_data:/var/lib/alloy/data
       - proxy_logs:/var/log/nginx:ro
       - modsecurity_logs:/var/log/modsec:ro
@@ -121,13 +127,11 @@ services:
     networks:
       - wardnode_internal
 
-  # ── WardNode OBS — Visualización (perfil opcional, módulo OBS) ────────
+  # ── WardNode OBS — Visualización (arranca siempre con el stack) ───────
   grafana:
     image: grafana/grafana:11.5
     container_name: wardnode-grafana
     restart: unless-stopped
-    profiles:
-      - obs
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-wardnode}"
@@ -184,15 +188,13 @@ services:
     networks:
       - wardnode_internal
 
-  # ── WardNode DDoS — CrowdSec SSH brute-force protection ─────────────
+  # ── WardNode DDoS — CrowdSec SSH brute-force protection (arranca siempre) ──
   crowdsec:
     # Pin por digest para builds reproducibles (supply chain hardening).
     # Para actualizar: docker pull crowdsecurity/crowdsec:latest && docker inspect --format '{{index .RepoDigests 0}}'
     image: crowdsecurity/crowdsec@sha256:2f527c9bb8b367120eb08b82890aa912ce96bfa1ada93dda0721700e4b4e0dde
     container_name: wardnode-crowdsec
     restart: unless-stopped
-    profiles:
-      - ddos
     # En dev usamos network interna — en producción se usa network_mode: host
     environment:
       BOUNCER_KEY_wardnode: "${WARDNODE_DDOS_BOUNCER_KEY:-dev-key-placeholder}"
@@ -209,8 +211,6 @@ services:
       context: ./crowdsec
     container_name: wardnode-crowdsec-bouncer
     restart: unless-stopped
-    profiles:
-      - ddos
     cap_add:
       - NET_ADMIN
     environment:

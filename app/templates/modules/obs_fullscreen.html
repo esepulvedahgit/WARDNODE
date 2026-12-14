@@ -211,7 +211,17 @@
     timer = setInterval(poll, POLL_INTERVAL_MS);
   };
 
+  {% if via_proxy %}
   obsStartPolling();
+  {% else %}
+  // Acceso directo al puerto de la consola: /obs/ solo existe en el proxy.
+  document.getElementById('obs-spinner').style.display = 'none';
+  document.getElementById('obs-status-text').textContent =
+    'Grafana solo se muestra al entrar por el dominio del panel';
+  document.getElementById('obs-elapsed-text').textContent =
+    {{ ("Abre la consola desde " ~ console_domain ~ " (a través del proxy).") | tojson if console_domain
+       else "Configura el dominio en Ajustes → Acceso al panel y entra desde él." | tojson }};
+  {% endif %}
 })();
 </script>
 <style>

@@ -3,10 +3,9 @@ import json
 import logging
 import os
 import re
+import shlex
 import threading
 import time
-
-log = logging.getLogger(__name__)
 
 from flask import jsonify, make_response, redirect, render_template, request, url_for
 from flask_login import current_user
@@ -25,6 +24,8 @@ from app.modules.socket_client import (
     valid_rule_num,
 )
 
+log = logging.getLogger(__name__)
+
 # ── Catálogo de módulos disponibles ───────────────────────────────────
 
 MODULES = [
@@ -41,11 +42,13 @@ MODULES = [
         "id": "obs",
         "name": "WardNode OBS",
         "description": "Observabilidad centralizada: logs WAF, nginx, ModSecurity y SSH "
-                       "en Grafana + Loki. Accede vía SSH tunnel a localhost:3000.",
+                       "en Grafana + Loki + Prometheus.",
         "icon": "bi-bar-chart-line-fill",
         "config_key": "module_obs_enabled",
         "endpoint": "modules.obs_index",
-        "requires": "wf",
+        # Servicio del sistema: sus contenedores arrancan con el despliegue y
+        # el módulo queda habilitado siempre (ver ensure_system_modules_enabled).
+        "system": True,
     },
     {
         "id": "soc",
@@ -65,9 +68,24 @@ MODULES = [
         "icon": "bi-shield-shaded",
         "config_key": "module_ddos_enabled",
         "endpoint": "modules.ddos_index",
-        "requires": "wf",
+        "system": True,
     },
 ]
+
+
+def ensure_system_modules_enabled() -> list[str]:
+    """Marca como habilitados los módulos de sistema (OBS, CrowdSec).
+
+    Sus contenedores arrancan con el despliegue, así que su flag en AppConfig
+    debe quedar siempre en "1". Se invoca desde `flask db-setup` / `flask init-db`
+    en cada arranque de la consola. Idempotente. Devuelve los ids que cambió.
+    """
+    changed = []
+    for m in MODULES:
+        if m.get("system") and AppConfig.get(m["config_key"]) != "1":
+            AppConfig.set(m["config_key"], "1")
+            changed.append(m["id"])
+    return changed
 
 
 def _module_by_id(mid: str):
@@ -146,6 +164,14 @@ def toggle(name: str):
     module = next((m for m in MODULES if m["id"] == name), None)
     if module is None:
         return jsonify({"ok": False, "error": "Módulo desconocido"}), 404
+    if module.get("system"):
+        flash(
+            f"{module['name']} es un servicio del sistema: sus contenedores arrancan "
+            "automáticamente con el despliegue y no se activan ni desactivan desde el panel.",
+            "info",
+        )
+        return redirect(url_for("modules.index"))
+
     current = AppConfig.get(module["config_key"]) == "1"
 
     # ── Gate de dependencia: bloquear activación si el módulo padre no está activo ──
@@ -163,14 +189,6 @@ def toggle(name: str):
         if reason := _ufw_gate_reason(module):
             flash(reason, "warning")
             return redirect(url_for("modules.index"))
-
-    if name == "obs" and not current:
-        flash("Usa el botón 'Activar' para iniciar el proceso de verificación de OBS.", "info")
-        return redirect(url_for("modules.index"))
-
-    if name == "ddos" and not current:
-        flash("Usa el botón 'Activar' para iniciar el proceso de verificación de CrowdSec.", "info")
-        return redirect(url_for("modules.index"))
 
     new_state = not current
 
@@ -239,7 +257,6 @@ def wf_index():
 
 _SSH_USER_RE = re.compile(r"^[a-zA-Z0-9_\-\.]{1,64}$")
 _SSH_HOST = os.environ.get("WF_SSH_HOST", "host.docker.internal")
-_GRAFANA_URL = os.environ.get("WARDNODE_GRAFANA_URL", "http://127.0.0.1:3000")
 _AGENT_FILES = [
     "/app/host-agent/wardnode-wf-agent.py",
     "/app/host-agent/wardnode-wf.service",
@@ -334,7 +351,8 @@ def wf_install():
         client.connect(ssh_host, port=ssh_port, username=ssh_user, pkey=key, timeout=15)
         _tofu_persist(stored_b64, tofu_policy)
 
-        _, _so, _ = client.exec_command("sudo -n true 2>&1", timeout=10)
+        # Revisado (bandit B601): comando constante.
+        _, _so, _ = client.exec_command("sudo -n true 2>&1", timeout=10)  # nosec B601
         if _so.channel.recv_exit_status() != 0:
             client.close()
             return jsonify({
@@ -346,10 +364,11 @@ def wf_install():
                 )
             }), 400
 
-        _, mktemp_out, _ = client.exec_command("mktemp -d /tmp/wardnode_XXXXXX", timeout=10)
+        # Revisado (bandit B601 B108): comando constante, /tmp del host remoto.
+        _, mktemp_out, _ = client.exec_command("mktemp -d /tmp/wardnode_XXXXXX", timeout=10)  # nosec B601 B108
         mktemp_out.channel.recv_exit_status()
         tmp_dir = mktemp_out.read().decode().strip()
-        if not tmp_dir or not tmp_dir.startswith("/tmp/wardnode_"):
+        if not tmp_dir or not tmp_dir.startswith("/tmp/wardnode_"):  # nosec B108
             return jsonify({"ok": False, "error": "No se pudo crear directorio temporal seguro en el host"}), 500
 
         sftp = client.open_sftp()
@@ -357,13 +376,15 @@ def wf_install():
             sftp.put(local_path, f"{tmp_dir}/{os.path.basename(local_path)}")
         sftp.close()
 
-        _, stdout, _ = client.exec_command(
-            f"cd {tmp_dir} && sudo bash install.sh 2>&1", timeout=240
+        # Revisado (bandit B601): tmp_dir validado y entrecomillado.
+        _, stdout, _ = client.exec_command(  # nosec B601
+            f"cd {shlex.quote(tmp_dir)} && sudo bash install.sh 2>&1", timeout=240
         )
         exit_code = stdout.channel.recv_exit_status()
         output = stdout.read().decode("utf-8", errors="replace")
 
-        client.exec_command(f"rm -rf {tmp_dir}")
+        # Revisado (bandit B601): tmp_dir validado y entrecomillado.
+        client.exec_command(f"rm -rf {shlex.quote(tmp_dir)}")  # nosec B601
 
         if exit_code != 0:
             client.close()
@@ -462,7 +483,8 @@ def wf_generate_key():
         _tofu_persist(stored_b64, tofu_policy)
 
         # Crear /root/.ssh con permisos (sin datos de usuario interpolados en el comando)
-        _, out, _ = client.exec_command("mkdir -p /root/.ssh && chmod 700 /root/.ssh", timeout=10)
+        # Revisado (bandit B601): comando constante.
+        _, out, _ = client.exec_command("mkdir -p /root/.ssh && chmod 700 /root/.ssh", timeout=10)  # nosec B601
         out.channel.recv_exit_status()
 
         # Escribir authorized_keys vía SFTP — elimina el riesgo de shell injection
@@ -481,7 +503,8 @@ def wf_generate_key():
         finally:
             sftp.close()
 
-        _, out, _ = client.exec_command("chmod 600 /root/.ssh/authorized_keys", timeout=10)
+        # Revisado (bandit B601): comando constante.
+        _, out, _ = client.exec_command("chmod 600 /root/.ssh/authorized_keys", timeout=10)  # nosec B601
         out.channel.recv_exit_status()
 
         from app.encryption import encrypt_secret, EncryptionNotConfigured
@@ -697,51 +720,66 @@ def wf_unlimit_ssh():
 
 # ── WardNode OBS ──────────────────────────────────────────────────────
 
+# Contenedores del stack OBS. Todos se crean con el despliegue (sin perfiles).
+_OBS_CONTAINERS = [
+    "wardnode-loki",
+    "wardnode-prometheus",
+    "wardnode-alloy",
+    "wardnode-nginx-exporter",
+    "wardnode-grafana",
+]
+
+
 def _obs_required():
     if AppConfig.get("module_obs_enabled") != "1":
         return redirect(url_for("modules.index"))
     return None
 
 
-_OBS_NGINX_CONF = (
-    "# WardNode OBS — Grafana reverse proxy (auto-generated)\n"
-    "server {\n"
-    "    listen 80;\n"
-    "    server_name _;\n"
-    "\n"
-    "    location /obs/ {\n"
-    "        modsecurity off;\n"
-    "        auth_request /_wardnode_obs_auth;\n"
-    "        auth_request_set $wn_user $upstream_http_x_webauth_user;\n"
-    "        auth_request_set $wn_role $upstream_http_x_webauth_role;\n"
-    "        proxy_pass         http://127.0.0.1:3000$request_uri;\n"
-    "        proxy_set_header   Host              $host;\n"
-    "        proxy_set_header   X-Real-IP         $remote_addr;\n"
-    "        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;\n"
-    "        proxy_set_header   X-Forwarded-Proto $scheme;\n"
-    "        proxy_set_header   X-WEBAUTH-USER    $wn_user;\n"
-    "        proxy_set_header   X-WEBAUTH-ROLE    $wn_role;\n"
-    "        proxy_http_version 1.1;\n"
-    "        proxy_set_header   Upgrade           $http_upgrade;\n"
-    "        proxy_set_header   Connection        \"upgrade\";\n"
-    "        proxy_hide_header X-Frame-Options;\n"
-    "        proxy_hide_header Content-Security-Policy;\n"
-    "        add_header X-Frame-Options \"SAMEORIGIN\" always;\n"
-    "        add_header Content-Security-Policy \"frame-ancestors 'self'\" always;\n"
-    "        proxy_read_timeout 300s;\n"
-    "    }\n"
-    "\n"
-    "    location = /_wardnode_obs_auth {\n"
-    "        internal;\n"
-    "        proxy_pass http://127.0.0.1:5000/modules/obs/auth;\n"
-    "        proxy_pass_request_body off;\n"
-    "        proxy_set_header Content-Length \"\";\n"
-    "        proxy_set_header X-Original-URI $request_uri;\n"
-    "        proxy_set_header X-Forwarded-Proto $scheme;\n"
-    "        proxy_set_header Host $host;\n"
-    "    }\n"
-    "}\n"
-)
+def _obs_nginx_conf() -> str:
+    """obs.conf de respaldo (instalaciones sin site de consola)."""
+    from app.proxy.services import obs_upstreams
+
+    grafana_url, console_url = obs_upstreams()
+    return (
+        "# WardNode OBS — Grafana reverse proxy (auto-generated)\n"
+        "server {\n"
+        "    listen 80;\n"
+        "    server_name _;\n"
+        "\n"
+        "    location /obs/ {\n"
+        "        modsecurity off;\n"
+        "        auth_request /_wardnode_obs_auth;\n"
+        "        auth_request_set $wn_user $upstream_http_x_webauth_user;\n"
+        "        auth_request_set $wn_role $upstream_http_x_webauth_role;\n"
+        f"        proxy_pass         {grafana_url}$request_uri;\n"
+        "        proxy_set_header   Host              $host;\n"
+        "        proxy_set_header   X-Real-IP         $remote_addr;\n"
+        "        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;\n"
+        "        proxy_set_header   X-Forwarded-Proto $scheme;\n"
+        "        proxy_set_header   X-WEBAUTH-USER    $wn_user;\n"
+        "        proxy_set_header   X-WEBAUTH-ROLE    $wn_role;\n"
+        "        proxy_http_version 1.1;\n"
+        "        proxy_set_header   Upgrade           $http_upgrade;\n"
+        "        proxy_set_header   Connection        \"upgrade\";\n"
+        "        proxy_hide_header X-Frame-Options;\n"
+        "        proxy_hide_header Content-Security-Policy;\n"
+        "        add_header X-Frame-Options \"SAMEORIGIN\" always;\n"
+        "        add_header Content-Security-Policy \"frame-ancestors 'self'\" always;\n"
+        "        proxy_read_timeout 300s;\n"
+        "    }\n"
+        "\n"
+        "    location = /_wardnode_obs_auth {\n"
+        "        internal;\n"
+        f"        proxy_pass {console_url}/modules/obs/auth;\n"
+        "        proxy_pass_request_body off;\n"
+        "        proxy_set_header Content-Length \"\";\n"
+        "        proxy_set_header X-Original-URI $request_uri;\n"
+        "        proxy_set_header X-Forwarded-Proto $scheme;\n"
+        "        proxy_set_header Host $host;\n"
+        "    }\n"
+        "}\n"
+    )
 
 
 def _inject_obs_nginx_conf(docker_client) -> bool:
@@ -753,11 +791,12 @@ def _inject_obs_nginx_conf(docker_client) -> bool:
         proxy = docker_client.containers.get("wardnode-proxy")
         # Verificar si el contenido actual coincide con el esperado
         exit_code, current = proxy.exec_run("cat /etc/nginx/conf.d/obs.conf")
-        if exit_code == 0 and current.decode("utf-8", errors="replace") == _OBS_NGINX_CONF:
+        expected = _obs_nginx_conf()
+        if exit_code == 0 and current.decode("utf-8", errors="replace") == expected:
             return True  # Ya existe y está actualizado
 
         buf = io.BytesIO()
-        conf_bytes = _OBS_NGINX_CONF.encode()
+        conf_bytes = expected.encode()
         with tarfile.open(fileobj=buf, mode="w") as tar:
             info = tarfile.TarInfo(name="obs.conf")
             info.size = len(conf_bytes)
@@ -799,30 +838,18 @@ def _reset_waf_loki_data() -> tuple[bool, str]:
         return False, str(exc)
 
 
-@bp.post("/obs/activate")
+@bp.post("/obs/restart")
 @roles_required(ROLE_ADMIN)
-def obs_activate():
-    import os
-    import subprocess
-    import time
+def obs_restart():
+    """Recupera el stack OBS: arranca/reinicia contenedores existentes y resincroniza Nginx.
 
-    # ── Gate de dependencia ────────────────────────────────────────────────────
-    _obs_mod = _module_by_id("obs")
-    if _obs_mod:
-        parent = _unmet_dependency(_obs_mod)
-        if parent:
-            return jsonify({
-                "ok": False,
-                "step": "dependency",
-                "error": (
-                    f"{_obs_mod['name']} requiere que {parent['name']} esté activo. "
-                    f"Actívalo primero desde la página de Módulos."
-                ),
-            }), 400
-
-        # ── Gate de firewall: UFW debe estar activo e inicializado en el host ──
-        if reason := _ufw_gate_reason(_obs_mod):
-            return jsonify({"ok": False, "step": "firewall", "error": reason}), 400
+    Los contenedores OBS (Grafana incluido) se crean con el despliegue
+    (deploy-vps.sh → docker compose up -d) y tienen restart: unless-stopped.
+    El panel ya NO crea contenedores ni ejecuta docker compose: solo arranca
+    los que estén detenidos. Si un contenedor no existe, hay que re-desplegar.
+    """
+    if _obs_required():
+        return jsonify({"ok": False, "step": "module", "error": "Módulo OBS no habilitado"}), 403
 
     reset_waf = request.form.get("reset_waf_data") == "1"
 
@@ -831,123 +858,39 @@ def obs_activate():
     except ImportError:
         return jsonify({"ok": False, "step": "docker", "error": "SDK de Docker no instalado en el contenedor"}), 500
 
-    # Loki, Alloy, Prometheus y nginx-exporter arrancan siempre con el stack
-    # base (sin --profile obs). obs_activate solo gestiona Grafana (visualización).
-    _OBS_CONTAINERS = ["wardnode-grafana"]
-    _OBS_IMAGES = ["grafana/grafana:11.5"]
-
     try:
         client = docker_sdk.from_env()
     except Exception as e:
         return jsonify({"ok": False, "step": "docker", "error": f"Docker no disponible: {e}"}), 500
 
-    # ── Fase 1: intentar iniciar contenedores existentes via SDK ──────────
-    not_found = []
+    # ── Fase 1: arrancar contenedores detenidos (nunca crearlos) ──────────
+    missing = []
     for name in _OBS_CONTAINERS:
         try:
             c = client.containers.get(name)
             if c.status != "running":
                 c.start()
         except docker_sdk.errors.NotFound:
-            not_found.append(name)
+            missing.append(name)
         except Exception as e:
             return jsonify({"ok": False, "step": "containers", "error": f"Error al iniciar {name}: {e}"}), 500
 
-    # ── Fase 2: si faltan contenedores, crearlos con docker compose ───────
-    if not_found:
-        project_dir = os.environ.get("WARDNODE_PROJECT_DIR", "").strip()
-        if not project_dir:
-            return jsonify({
-                "ok": False,
-                "step": "compose",
-                "error": (
-                    "Los contenedores OBS no existen todavía y la variable "
-                    "WARDNODE_PROJECT_DIR no está configurada en el servidor. "
-                    "Añádela al archivo .env apuntando al directorio del proyecto "
-                    "(ej: WARDNODE_PROJECT_DIR=/opt/wardnode) y reinicia el contenedor consola."
-                ),
-            }), 500
+    if missing:
+        log_audit("obs.restart", resource_type="module", resource_name="obs",
+                  status="failure", severity="warning", detail={"missing": missing})
+        return jsonify({
+            "ok": False,
+            "step": "containers",
+            "error": (
+                "No existen los contenedores: " + ", ".join(missing) + ". "
+                "Se crean con el despliegue: ejecuta 'bash deploy-vps.sh' en el host."
+            ),
+        }), 500
 
-        compose_file = os.path.join(project_dir, "docker-compose.vps.yml")
-        if not os.path.isfile(compose_file):
-            return jsonify({
-                "ok": False,
-                "step": "compose",
-                "error": (
-                    f"No se encontró docker-compose.vps.yml en '{project_dir}'. "
-                    "Verifica que WARDNODE_PROJECT_DIR apunta al directorio correcto del proyecto."
-                ),
-            }), 500
-
-        # ── Pre-flight: verificar que las imágenes OBS están cargadas localmente ──
-        missing_images = []
-        for ref in _OBS_IMAGES:
-            try:
-                client.images.get(ref)
-            except docker_sdk.errors.ImageNotFound:
-                missing_images.append(ref)
-            except Exception:
-                pass  # ante error inesperado no bloquear; compose lo reportará
-        if missing_images:
-            return jsonify({
-                "ok": False,
-                "step": "images",
-                "error": (
-                    "Faltan imágenes OBS en el host: " + ", ".join(missing_images) + ". "
-                    "Cárgalas con 'docker pull <imagen>' (o 'docker load -i <tar>') "
-                    "y vuelve a activar OBS."
-                ),
-            }), 500
-
-        try:
-            result = subprocess.run(
-                [
-                    "docker", "compose", "-f", compose_file, "--profile", "obs",
-                    "up", "-d", "--no-build", "--no-deps", "--no-recreate",
-                    "grafana",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                cwd=project_dir,
-            )
-        except FileNotFoundError:
-            return jsonify({
-                "ok": False,
-                "step": "compose",
-                "error": "Comando 'docker compose' no encontrado. Reconstruye la imagen del contenedor consola.",
-            }), 500
-        except subprocess.TimeoutExpired:
-            return jsonify({
-                "ok": False,
-                "step": "compose",
-                "error": "Timeout al ejecutar docker compose (>120 s). Revisa el estado manualmente con: docker compose --profile obs ps",
-            }), 500
-
-        if result.returncode != 0:
-            err_output = (result.stderr or result.stdout or "").strip()
-            # Mostrar el final del log donde docker escribe la causa real del error.
-            tail = err_output[-800:]
-            return jsonify({
-                "ok": False,
-                "step": "compose",
-                "error": f"docker compose falló (código {result.returncode}): …{tail}",
-            }), 500
-
-    # ── Fase 3: verificar que los contenedores estén corriendo (máx 30 s) ──
+    # ── Fase 2: verificar que estén corriendo (máx 30 s) ──────────────────
     deadline = time.time() + 30
+    not_running: list[str] = []
     while time.time() < deadline:
-        try:
-            all_running = all(
-                client.containers.get(name).status == "running"
-                for name in _OBS_CONTAINERS
-            )
-            if all_running:
-                break
-        except Exception:
-            pass
-        time.sleep(3)
-    else:
         not_running = []
         for name in _OBS_CONTAINERS:
             try:
@@ -956,24 +899,25 @@ def obs_activate():
                     not_running.append(f"{name} ({c.status})")
             except Exception:
                 not_running.append(f"{name} (no encontrado)")
+        if not not_running:
+            break
+        time.sleep(3)
+    if not_running:
         return jsonify({
             "ok": False,
             "step": "health",
-            "error": f"Contenedor Grafana no arrancó: {', '.join(not_running)}. "
-                     "Revisa logs con: docker logs wardnode-grafana",
+            "error": f"Contenedores OBS sin arrancar: {', '.join(not_running)}. "
+                     "Revisa logs con: docker logs <nombre>",
         }), 500
 
-    # ── Fase 3b: esperar a que Grafana responda HTTP (no fatal, máx 30 s) ──
+    # ── Fase 2b: esperar a que Grafana responda HTTP (no fatal, máx 30 s) ──
     http_deadline = time.time() + 30
     while time.time() < http_deadline:
         if _grafana_http_ready():
             break
         time.sleep(2)
-    # Si Grafana aún no responde el frontend continuará su propio polling.
 
-    # ── Fase 4: habilitar OBS en configs de sites y recargar Nginx ─────
-    AppConfig.set("module_obs_enabled", "1")
-
+    # ── Fase 3: regenerar configs de sites y recargar Nginx ──────────────
     try:
         from app.proxy.geoip_blocklist import reload_nginx
         from app.proxy.services import render_nginx_configs
@@ -984,19 +928,20 @@ def obs_activate():
             return jsonify({
                 "ok": False,
                 "step": "nginx",
-                "error": f"OBS activo, pero Nginx no pudo recargar: {err_reload}",
+                "error": f"Servicios OBS activos, pero Nginx no pudo recargar: {err_reload}",
             }), 500
     except Exception as e:
         return jsonify({
             "ok": False,
             "step": "nginx",
-            "error": f"OBS activo, pero no se pudieron regenerar configs Nginx: {e}",
+            "error": f"Servicios OBS activos, pero no se pudieron regenerar configs Nginx: {e}",
         }), 500
 
     # Mantener obs.conf como fallback para instalaciones sin site configurado.
     _inject_obs_nginx_conf(client)
+    log_audit("obs.restart", resource_type="module", resource_name="obs")
 
-    # ── Fase 5 (opcional): limpiar histórico WAF en Loki ─────────────────
+    # ── Fase 4 (opcional): limpiar histórico WAF en Loki ─────────────────
     waf_reset_msg = None
     if reset_waf:
         ok_loki, err_loki = _reset_waf_loki_data()
@@ -1023,12 +968,33 @@ def obs_activate():
     return jsonify({"ok": True, **({"waf_reset_msg": waf_reset_msg} if waf_reset_msg else {})})
 
 
+def _obs_view_context() -> dict:
+    """Contexto para las vistas que embeben Grafana en /obs/.
+
+    /obs/ solo existe en el proxy Nginx (site de consola). Si el navegador entra
+    directo al puerto de la consola (p.ej. IP:5000), el iframe pediría /obs/ a
+    Flask y se mostraría roto. El proxy siempre añade X-Real-IP; el acceso
+    directo no. La cabecera solo decide si se muestra un aviso, no da acceso.
+    """
+    from app.models import Site
+
+    domain = None
+    cid = AppConfig.get("console_site_id")
+    if cid and cid.isdigit():
+        site = db.session.get(Site, int(cid))
+        domain = site.domain if site else None
+    return {
+        "via_proxy": bool(request.headers.get("X-Real-IP")),
+        "console_domain": domain,
+    }
+
+
 @bp.get("/obs/")
 @roles_required(ROLE_ADMIN, ROLE_OPERATOR, ROLE_READER)
 def obs_index():
     if (r := _obs_required()):
         return r
-    return render_template("modules/obs.html")
+    return render_template("modules/obs.html", **_obs_view_context())
 
 
 @bp.get("/obs/fullscreen")
@@ -1036,7 +1002,7 @@ def obs_index():
 def obs_fullscreen():
     if (r := _obs_required()):
         return r
-    return render_template("modules/obs_fullscreen.html")
+    return render_template("modules/obs_fullscreen.html", **_obs_view_context())
 
 
 @bp.get("/obs/auth")
@@ -1106,8 +1072,12 @@ def _grafana_http_ready(timeout: float = 2.0) -> bool:
     """Probe HTTP real a Grafana /api/health. True solo si el servidor responde 200."""
     import urllib.request
     try:
-        req = urllib.request.Request(f"{_GRAFANA_URL}/api/health", method="GET")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        from app.proxy.services import obs_upstreams
+
+        grafana_url, _ = obs_upstreams()
+        req = urllib.request.Request(f"{grafana_url}/api/health", method="GET")
+        # Revisado (bandit B310): URL http(s) de config del servidor.
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
             return resp.status == 200
     except Exception:
         return False
@@ -1189,13 +1159,9 @@ def sys_restart(target: str):
 
 # ── WardNode DDoS / CrowdSec ──────────────────────────────────────────
 
-import re as _re
-import secrets as _secrets
-
-_DDOS_CONTAINERS  = ["wardnode-crowdsec", "wardnode-crowdsec-bouncer"]
-_DDOS_DURATION_RE = _re.compile(r"^\d+[smhd]$")
-_DDOS_REASON_RE   = _re.compile(r"^[\w\-]{1,64}$")
-_DDOS_IP_RE       = _re.compile(
+_DDOS_DURATION_RE = re.compile(r"^\d+[smhd]$")
+_DDOS_REASON_RE   = re.compile(r"^[\w\-]{1,64}$")
+_DDOS_IP_RE       = re.compile(
     r"^(\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]{2,39}$"
 )
 
@@ -1283,345 +1249,6 @@ def ddos_status():
         "crowdsec-bouncer": bouncer_up,
         "bouncer_authed":   bouncer_authed,
     })
-
-
-@bp.post("/ddos/activate")
-@roles_required(ROLE_ADMIN)
-def ddos_activate():
-    """Activa el módulo DDoS: arranca CrowdSec + bouncer y registra la bouncer key."""
-    import subprocess
-
-    # ── Gate de dependencia ────────────────────────────────────────────────────
-    _ddos_mod = _module_by_id("ddos")
-    if _ddos_mod:
-        parent = _unmet_dependency(_ddos_mod)
-        if parent:
-            log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                      status="failure", severity="warning",
-                      detail={"step": "dependency", "requires": parent["id"]})
-            return jsonify({
-                "ok": False,
-                "step": "dependency",
-                "error": (
-                    f"{_ddos_mod['name']} requiere que {parent['name']} esté activo. "
-                    f"Actívalo primero desde la página de Módulos."
-                ),
-            }), 400
-
-        # ── Gate de firewall: UFW debe estar activo e inicializado en el host ──
-        if reason := _ufw_gate_reason(_ddos_mod):
-            log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                      status="failure", severity="warning",
-                      detail={"step": "firewall"})
-            return jsonify({"ok": False, "step": "firewall", "error": reason}), 400
-
-    try:
-        import docker as docker_sdk
-    except ImportError:
-        log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                  status="failure", severity="warning", detail=json.dumps({"step": "docker"}))
-        return jsonify({"ok": False, "step": "docker",
-                        "error": "SDK de Docker no instalado en el contenedor"}), 500
-
-    try:
-        client = docker_sdk.from_env()
-    except Exception as e:
-        log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                  status="failure", severity="warning", detail=json.dumps({"step": "docker"}))
-        return jsonify({"ok": False, "step": "docker",
-                        "error": f"Docker no disponible: {e}"}), 500
-
-    # ── Obtener / generar la bouncer key (cifrada en AppConfig) ───────────
-    from app.encryption import encrypt_secret, EncryptionNotConfigured
-    bouncer_key = None
-    try:
-        bouncer_key = AppConfig.get_secret("ddos_bouncer_key")
-    except Exception:
-        pass
-    if not bouncer_key:
-        bouncer_key = _secrets.token_hex(32)
-        try:
-            AppConfig.set("ddos_bouncer_key", encrypt_secret(bouncer_key), encrypted=True)
-        except EncryptionNotConfigured:
-            log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                      status="failure", severity="error", detail=json.dumps({"step": "secret"}))
-            return jsonify({
-                "ok": False, "step": "secret",
-                "error": (
-                    "WARDNODE_SECRET_KEY no está configurada; no se puede persistir la "
-                    "bouncer key de forma segura. Configúrala en el entorno del contenedor "
-                    "consola y reinícialo antes de activar el módulo DDoS."
-                ),
-            }), 400
-
-    # ── Fase 1: intentar iniciar contenedores existentes via SDK ──────────
-    # Para el bouncer, si su API_KEY no coincide con la key actual en AppConfig
-    # (p.ej. fue levantado a mano con key vacía o con otra key), se elimina para
-    # que la Fase 2 lo recree con la key correcta vía docker compose.
-    not_found = []
-    for name in _DDOS_CONTAINERS:
-        try:
-            c = client.containers.get(name)
-            if name == "wardnode-crowdsec-bouncer":
-                env_vars = c.attrs.get("Config", {}).get("Env", []) or []
-                cur_key = next(
-                    (e.split("=", 1)[1] for e in env_vars if e.startswith("API_KEY=")),
-                    None,
-                )
-                if cur_key != bouncer_key:
-                    # Key no coincide: eliminar para forzar recreación con key correcta
-                    c.remove(force=True)
-                    not_found.append(name)
-                    continue
-            if c.status != "running":
-                c.start()
-        except docker_sdk.errors.NotFound:
-            not_found.append(name)
-        except Exception as e:
-            log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                      status="failure", severity="error",
-                      detail=json.dumps({"step": "containers", "container": name}))
-            return jsonify({"ok": False, "step": "containers",
-                            "error": f"Error al iniciar {name}: {e}"}), 500
-
-    # ── Fase 2: si faltan contenedores, crearlos con docker compose ───────
-    if not_found:
-        project_dir = os.environ.get("WARDNODE_PROJECT_DIR", "").strip()
-        if not project_dir:
-            log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                      status="failure", severity="warning",
-                      detail=json.dumps({"step": "compose", "reason": "WARDNODE_PROJECT_DIR no configurada"}))
-            return jsonify({
-                "ok": False, "step": "compose",
-                "error": (
-                    "Los contenedores CrowdSec no existen y WARDNODE_PROJECT_DIR no está "
-                    "configurada. Añádela al .env apuntando al directorio del proyecto "
-                    "(ej: WARDNODE_PROJECT_DIR=/opt/wardnode) y reinicia el contenedor consola."
-                ),
-            }), 500
-
-        compose_file = os.path.join(project_dir, "docker-compose.vps.yml")
-        if not os.path.isfile(compose_file):
-            log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                      status="failure", severity="warning",
-                      detail=json.dumps({"step": "compose", "reason": "docker-compose.vps.yml no encontrado"}))
-            return jsonify({
-                "ok": False, "step": "compose",
-                "error": (
-                    f"No se encontró docker-compose.vps.yml en '{project_dir}'. "
-                    "Verifica que WARDNODE_PROJECT_DIR apunta al directorio correcto."
-                ),
-            }), 500
-
-        # Preflight 1: verificar que el compose conoce los servicios ddos
-        try:
-            preflight = subprocess.run(
-                ["docker", "compose", "-f", compose_file, "--profile", "ddos",
-                 "config", "--services"],
-                capture_output=True, text=True, timeout=30, cwd=project_dir,
-                env={**os.environ, "WARDNODE_DDOS_BOUNCER_KEY": bouncer_key},
-            )
-            known = preflight.stdout.strip().splitlines()
-            if "crowdsec" not in known or "crowdsec-bouncer" not in known:
-                log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                          status="failure", severity="warning",
-                          detail=json.dumps({"step": "compose", "reason": "perfil ddos no definido en compose"}))
-                return jsonify({
-                    "ok": False, "step": "compose",
-                    "error": (
-                        "El docker-compose.vps.yml en el host no define los servicios "
-                        "'crowdsec'/'crowdsec-bouncer'. Actualiza el archivo a la versión "
-                        f"que incluye el perfil 'ddos' en '{project_dir}' y reintenta."
-                    ),
-                }), 500
-        except Exception:
-            pass  # No fatal — el compose up fallará con mensaje claro si hay problema
-
-        # Preflight 2: verificar que la imagen del daemon CrowdSec está presente localmente.
-        # Con DOCKER_HOST apuntando al docker-socket-proxy (tcp://127.0.0.1:2375), cualquier
-        # intento de pull falla con 403 "Request forbidden by administrative rules" porque el
-        # proxy no expone los endpoints de distribution/pull por diseño (mínimo privilegio).
-        # Se detecta aquí para devolver un mensaje accionable en vez del 403 críptico.
-        _cs_image_ref = None
-        try:
-            img_cfg = subprocess.run(
-                ["docker", "compose", "-f", compose_file, "--profile", "ddos",
-                 "config", "--images"],
-                capture_output=True, text=True, timeout=30, cwd=project_dir,
-                env={**os.environ, "WARDNODE_DDOS_BOUNCER_KEY": bouncer_key},
-            )
-            if img_cfg.returncode == 0:
-                for line in img_cfg.stdout.strip().splitlines():
-                    if "crowdsecurity/crowdsec" in line:
-                        _cs_image_ref = line.strip()
-                        break
-        except Exception:
-            pass  # No fatal — el compose up dará su propio error si la imagen falta
-
-        if _cs_image_ref:
-            try:
-                client.images.get(_cs_image_ref)
-            except docker_sdk.errors.ImageNotFound:
-                log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                          status="failure", severity="warning",
-                          detail=json.dumps({"step": "image", "ref": _cs_image_ref}))
-                return jsonify({
-                    "ok": False, "step": "image",
-                    "error": (
-                        "La imagen del daemon CrowdSec no está cargada en el host. "
-                        "El panel no puede descargarla: el docker-socket-proxy bloquea "
-                        "el pull por diseño (minimiza la superficie de la API de Docker). "
-                        "Ejecuta esto directamente en el host antes de activar:\n"
-                        f"  docker pull {_cs_image_ref}"
-                    ),
-                }), 500
-            except Exception:
-                pass  # Si no se puede verificar, el compose up dará error descriptivo
-
-        try:
-            result = subprocess.run(
-                [
-                    "docker", "compose", "-f", compose_file, "--profile", "ddos",
-                    "up", "-d", "--no-build", "--no-deps", "--no-recreate", "--pull", "never",
-                    "crowdsec", "crowdsec-bouncer",
-                ],
-                capture_output=True, text=True, timeout=120, cwd=project_dir,
-                env={**os.environ, "WARDNODE_DDOS_BOUNCER_KEY": bouncer_key},
-            )
-        except FileNotFoundError:
-            log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                      status="failure", severity="error",
-                      detail=json.dumps({"step": "compose", "reason": "docker compose no encontrado"}))
-            return jsonify({"ok": False, "step": "compose",
-                            "error": "Comando 'docker compose' no encontrado."}), 500
-        except subprocess.TimeoutExpired:
-            log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                      status="failure", severity="error",
-                      detail=json.dumps({"step": "compose", "reason": "timeout >120s"}))
-            return jsonify({"ok": False, "step": "compose",
-                            "error": "Timeout al ejecutar docker compose (>120 s)."}), 500
-
-        if result.returncode != 0:
-            err_output = (result.stderr or result.stdout or "").strip()
-            log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                      status="failure", severity="error",
-                      detail=json.dumps({"step": "compose", "rc": result.returncode}))
-            # Si el error apunta a imagen ausente o a un 403 del proxy, anteponer la guía
-            # de pre-pull para que el operador sepa exactamente qué ejecutar en el host.
-            _pull_keywords = ("403", "forbidden", "pull", "manifest unknown",
-                              "not found locally", "no such image", "unable to find image")
-            _pull_hint = ""
-            if any(kw in err_output.lower() for kw in _pull_keywords):
-                _ref_hint = _cs_image_ref or "crowdsecurity/crowdsec@sha256:<digest>"
-                _pull_hint = (
-                    "La imagen del daemon CrowdSec no está disponible localmente y el panel "
-                    "no puede descargarla (el docker-socket-proxy bloquea el pull). "
-                    f"Ejecuta en el host: docker pull {_ref_hint}\n"
-                )
-            return jsonify({"ok": False, "step": "compose",
-                            "error": f"{_pull_hint}docker compose falló "
-                                     f"(código {result.returncode}): {err_output[:500]}"}), 500
-
-    # ── Fase 3: health check contenedores (máx 30 s) ──────────────────────
-    deadline = time.time() + 30
-    while time.time() < deadline:
-        try:
-            all_running = all(
-                client.containers.get(n).status == "running"
-                for n in _DDOS_CONTAINERS
-            )
-            if all_running:
-                break
-        except Exception:
-            pass
-        time.sleep(3)
-    else:
-        not_running = []
-        for n in _DDOS_CONTAINERS:
-            try:
-                c = client.containers.get(n)
-                if c.status != "running":
-                    not_running.append(f"{n} ({c.status})")
-            except Exception:
-                not_running.append(f"{n} (no encontrado)")
-        log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                  status="failure", severity="error",
-                  detail=json.dumps({"step": "health", "not_running": not_running}))
-        return jsonify({
-            "ok": False, "step": "health",
-            "error": f"Contenedores no arrancaron: {', '.join(not_running)}. "
-                     "Revisa logs con: docker logs <nombre>",
-        }), 500
-
-    # ── Fase 4: reconciliar la bouncer key en el daemon (idempotente) ────────
-    # Siempre hace delete + add con la key actual de AppConfig, sin consultar
-    # primero si ya existe. Esto garantiza que un arranque manual con key vacía
-    # (o un cambio de key) nunca deje el bouncer en bucle de 403.
-    # cscli bouncers delete es no-op si el bouncer no existe (exit 0).
-    # La key viaja por env del exec (no por argv): /proc/<pid>/environ es solo-root,
-    # mientras que cmdline es world-readable dentro del contenedor.
-    try:
-        crowdsec_c = client.containers.get("wardnode-crowdsec")
-        # delete idempotente — ignorar salida y código de error
-        crowdsec_c.exec_run(
-            ["cscli", "bouncers", "delete", "wardnode"], user="root"
-        )
-        exit_code, _ = crowdsec_c.exec_run(
-            ["/bin/sh", "-c",
-             'exec cscli bouncers add wardnode --key "$WN_BOUNCER_KEY"'],
-            environment={"WN_BOUNCER_KEY": bouncer_key},
-            user="root",
-        )
-        if exit_code != 0:
-            raise RuntimeError(f"cscli bouncers add terminó con código {exit_code}")
-    except Exception as e:
-        log_audit("ddos.activate", resource_type="module", resource_name="ddos",
-                  status="failure", severity="error",
-                  detail=json.dumps({"step": "bouncer_key"}))
-        return jsonify({"ok": False, "step": "bouncer_key",
-                        "error": f"No se pudo registrar la bouncer key: {e}"}), 500
-
-    # ── Fase 5: esperar a que el bouncer también corra ────────────────────
-    deadline2 = time.time() + 20
-    while time.time() < deadline2:
-        try:
-            if client.containers.get("wardnode-crowdsec-bouncer").status == "running":
-                break
-        except Exception:
-            pass
-        time.sleep(2)
-
-    AppConfig.set("module_ddos_enabled", "1")
-    log_audit("ddos.activate", resource_type="module", resource_name="ddos")
-
-    # Arrancar thread de ingesta si no estaba corriendo
-    try:
-        from flask import current_app
-        from app.ddos.ingest import start_ddos_ingest_thread
-        start_ddos_ingest_thread(current_app._get_current_object())
-    except Exception:
-        pass
-
-    return jsonify({"ok": True})
-
-
-@bp.post("/ddos/deactivate")
-@roles_required(ROLE_ADMIN)
-def ddos_deactivate():
-    try:
-        import docker as docker_sdk
-        client = docker_sdk.from_env()
-        for name in reversed(_DDOS_CONTAINERS):
-            try:
-                client.containers.get(name).stop(timeout=15)
-            except Exception as e:
-                log_audit("ddos.deactivate", resource_type="module", resource_name="ddos",
-                          severity="warning", detail={"error": str(e)})
-    except Exception:
-        pass
-    AppConfig.set("module_ddos_enabled", "0")
-    log_audit("ddos.deactivate", resource_type="module", resource_name="ddos")
-    return jsonify({"ok": True})
 
 
 def _parse_go_duration(s):

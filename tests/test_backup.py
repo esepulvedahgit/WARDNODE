@@ -25,7 +25,7 @@ from app.backup.service import (
     validate_backup_zip,
 )
 from app.backup.worker import is_backup_due
-from app.models import ROLE_ADMIN, ROLE_OPERATOR, ROLE_READER, AppConfig, User
+from app.models import ROLE_ADMIN, ROLE_OPERATOR, ROLE_READER, AppConfig
 
 PASSWORD = "zip-password-123"
 

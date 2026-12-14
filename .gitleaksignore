@@ -1,0 +1,9 @@
+# Hallazgos de gitleaks revisados (formato: commit:archivo:regla:línea).
+# Solo se agregan falsos positivos o secretos ya retirados y rotados.
+
+# Clave Fernet de ejemplo publicada en .env.example (commit inicial). Se retiró
+# del archivo; ningún entorno debe usarla (quick-deploy.sh genera una propia).
+5512e0a5013cff21eca63922290c0cc2ea2210ca:.env.example:generic-api-key:9
+
+# Clave LLM ficticia de un test ("sk-deepseek-abcd1234").
+b4b81127b81b3ce41ef2bb65c978c4d545faf83d:tests/test_soc.py:generic-api-key:1367

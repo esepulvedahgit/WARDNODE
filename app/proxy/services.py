@@ -9,7 +9,6 @@ import json as _json
 import math
 import random
 import re
-import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -17,11 +16,8 @@ from flask import current_app
 
 from app.extensions import db
 from app.models import (
-    AppConfig,
     BotProtectionConfig,
-    CustomModSecurityRule,
     RuleCategory,
-    SecurityHeader,
     Site,
     SiteRuleSetting,
     TrafficPolicy,
@@ -358,16 +354,28 @@ def _render_traffic_zones() -> str:
     return "\n".join(lines) + "\n"
 
 
+def obs_upstreams() -> tuple[str, str]:
+    """(grafana_url, console_url) a los que el proxy envía /obs/ y su auth_request.
+
+    Configurables por entorno para que funcionen tanto en el VPS (network_mode
+    host → 127.0.0.1) como en dev (red bridge → nombres de servicio).
+    """
+    grafana = current_app.config.get("WARDNODE_GRAFANA_URL", "http://127.0.0.1:3000").rstrip("/")
+    console = current_app.config.get("WN_CONSOLE_URL", "http://console:5000").rstrip("/")
+    return grafana, console
+
+
 def _render_obs_location(site: Site) -> str:
     if not site.is_console:
         return ""
 
+    grafana_url, console_url = obs_upstreams()
     return """    location /obs/ {
         modsecurity off;
         auth_request /_wardnode_obs_auth;
         auth_request_set $wn_user $upstream_http_x_webauth_user;
         auth_request_set $wn_role $upstream_http_x_webauth_role;
-        proxy_pass http://127.0.0.1:3000$request_uri;
+        proxy_pass __GRAFANA_URL__$request_uri;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -387,7 +395,7 @@ def _render_obs_location(site: Site) -> str:
     location = /_wardnode_obs_auth {
         internal;
         modsecurity off;
-        proxy_pass http://127.0.0.1:5000/modules/obs/auth;
+        proxy_pass __CONSOLE_URL__/modules/obs/auth;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header X-Original-URI $request_uri;
@@ -395,7 +403,7 @@ def _render_obs_location(site: Site) -> str:
         proxy_set_header Host $host;
     }
 
-"""
+""".replace("__GRAFANA_URL__", grafana_url).replace("__CONSOLE_URL__", console_url)
 
 
 def _render_console_admin_location(site: Site) -> str:
