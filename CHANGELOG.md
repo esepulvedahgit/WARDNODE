@@ -12,13 +12,17 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es/1.0.0/).
 
 ### Seguridad
 - `.env.example` ya no trae una `WARDNODE_SECRET_KEY` fija: estaba publicada en el repo. Quien la haya copiado a un entorno real debe generar otra y volver a guardar los secretos cifrados.
-- La imagen de la consola ya no incluye Docker CLI ni Compose: solo hacían falta para el antiguo botón «Activar», y arrastraban 87 CVEs HIGH/CRITICAL. Las tres imágenes aplican `apt-get upgrade` al construirse.
+- La imagen de la consola ya no incluye Docker CLI ni Compose: solo hacían falta para el antiguo botón «Activar», y arrastraban 87 CVEs HIGH/CRITICAL. Las tres imágenes aplican `apt-get upgrade` al construirse. En el proxy, `nginx` queda retenido (`apt-mark hold`) para que el módulo `geoip2` siga cargando.
 - Instalación del agente WF por SSH: la ruta temporal se pasa entrecomillada (`shlex.quote`). Descarga de GeoIP: exige `https://` en la URL de redirección de MaxMind.
+- Excepciones de los escáneres documentadas y justificadas en un solo lugar: `.trivyignore.yaml`, `.gitleaksignore` y comentarios `# nosec` (bandit).
 
 ### Cambiado
 - **Despliegue unificado** — Grafana (OBS) y CrowdSec (daemon + bouncer) ya no usan perfiles de compose: `deploy-vps.sh` levanta el stack completo con `docker compose up -d` y todos los contenedores tienen `restart: unless-stopped`.
 - **Bouncer key de CrowdSec** — pasa a `.env.prod` (`WARDNODE_DDOS_BOUNCER_KEY`); `quick-deploy.sh`/`deploy-vps.sh` la generan si falta y `deploy-vps.sh` la reconcilia en el LAPI (corrige instalaciones previas cuya key generaba el panel).
 - **Panel de módulos** — OBS y CrowdSec se muestran como servicios del sistema (siempre habilitados por `flask db-setup`); solo WardNode WF (y SOC, que no levanta contenedores) se activa desde el panel.
+- **OBS sin proxy** — si se entra a la consola sin pasar por el proxy (p. ej. `IP:5000`), la pantalla de OBS y la vista ampliada muestran un aviso con el dominio del panel en vez de un iframe roto.
+- **`deploy-vps.sh`** — crea `/var/log/auth.log` si no existe, para que Docker no monte un directorio en su lugar (lo lee CrowdSec).
+- **Calidad de código** — configuración de Ruff y Bandit en `pyproject.toml`; se eliminan imports y variables sin usar y un warning de ShellCheck en `host-agent/install.sh`.
 
 ### Corregido
 - **OBS en desarrollo** — `/obs/` y su `auth_request` ya no usan `127.0.0.1` fijo: salen de `WARDNODE_GRAFANA_URL` y `WN_CONSOLE_URL` (en el VPS no cambia nada; en dev apuntan a `wardnode-grafana:3000` y `console:5000`). Antes, en dev, la consola esperaba a Grafana indefinidamente.
