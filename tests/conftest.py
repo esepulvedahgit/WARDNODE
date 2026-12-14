@@ -6,6 +6,14 @@ from app.extensions import db
 from app.models import ROLE_ADMIN, AppConfig, User
 
 
+@pytest.fixture(autouse=True)
+def _isolated_data_dirs(tmp_path, monkeypatch):
+    """Backups y archivos de log en tmp_path: fuera del contenedor /app/data
+    no existe (y crearlo exigiría root)."""
+    monkeypatch.setenv("WARDNODE_BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setenv("WARDNODE_RAWLOG_ARCHIVE_DIR", str(tmp_path / "log-archives"))
+
+
 @pytest.fixture()
 def app():
     app = create_app(TestConfig)
