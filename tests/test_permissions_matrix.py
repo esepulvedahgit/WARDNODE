@@ -14,7 +14,8 @@ Para añadir una ruta nueva, decláralo en EXPECTED (o deja que la regla por
 método la cubra: GET → lectura, POST → escritura). Si una ruta se desvía del
 modelo a propósito, añádela a EXCEPTIONS con su motivo. Las desviaciones
 pendientes de corregir están en KNOWN_DEVIATIONS: al corregir una, el test
-falla hasta que se quite de la lista.
+falla hasta que se quite de la lista. Una entrada de una ruta que no está
+registrada se ignora (p. ej. rutas de una rama que aún no se ha integrado).
 """
 import types
 
@@ -214,17 +215,16 @@ def test_permissions_matrix_matches_model(app):
     }
 
     new = {k: v for k, v in deviations.items() if KNOWN_DEVIATIONS.get(k) != v}
-    fixed = {k for k in KNOWN_DEVIATIONS if k not in deviations}
-    stale = {k for k in KNOWN_DEVIATIONS if k not in matrix}
+    # Solo cuentan las entradas de rutas registradas: las demás pueden ser de
+    # trabajo aún no integrado (el test debe pasar con y sin esas rutas).
+    fixed = {k for k in KNOWN_DEVIATIONS if k in matrix and k not in deviations}
 
     problems = [
         f"DESVIACIÓN NUEVA {m} {ep}: real={_fmt(real)} esperado={_fmt(expected_roles(m, ep))}"
         for (m, ep), real in sorted(new.items())
     ] + [
         f"YA CUMPLE EL MODELO, quítalo de KNOWN_DEVIATIONS: {m} {ep}"
-        for (m, ep) in sorted(fixed - stale)
-    ] + [
-        f"ENDPOINT INEXISTENTE en KNOWN_DEVIATIONS: {m} {ep}" for (m, ep) in sorted(stale)
+        for (m, ep) in sorted(fixed)
     ]
     assert not problems, "\n".join(problems)
 
