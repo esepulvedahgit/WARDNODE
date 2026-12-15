@@ -199,14 +199,15 @@
                     </td>
                     <td class="text-center">
                       {% if not current_user.has_role('reader') %}
-                        <form method="post"
-                              action="{{ url_for('proxy.remove_site_rule_exclusion', site_id=site.id, exclusion_id=ex.id) }}"
-                              onsubmit="return confirm('¿Eliminar excepción para regla {{ ex.rule_id }}?')">
-                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                          <button class="btn btn-sm btn-outline-danger" type="submit" title="Quitar excepción">
-                            <i class="bi bi-trash"></i>
-                          </button>
-                        </form>
+                        {# Sin <form> propio: HTML no admite formularios anidados (el
+                           navegador enviaría el de «Guardar» y dejaría ese botón huérfano).
+                           formaction envía el formulario exterior, con su csrf_token, a la
+                           ruta de borrado. #}
+                        <button class="btn btn-sm btn-outline-danger" type="submit" title="Quitar excepción"
+                                formaction="{{ url_for('proxy.remove_site_rule_exclusion', site_id=site.id, exclusion_id=ex.id) }}"
+                                onclick="return confirm('¿Eliminar excepción para regla {{ ex.rule_id }}?')">
+                          <i class="bi bi-trash"></i>
+                        </button>
                       {% endif %}
                     </td>
                   </tr>
