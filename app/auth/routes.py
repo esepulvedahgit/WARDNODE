@@ -12,7 +12,7 @@ from app.auth import bp
 from app.auth.decorators import roles_required
 from app.auth.password_policy import password_errors
 from app.auth.services import (
-    admin_exists,
+    setup_completed,
     consume_password_reset_token,
     create_password_reset_token,
     create_user,
@@ -38,7 +38,7 @@ def _email_exists(email: str) -> bool:
 
 @bp.get("/setup")
 def setup_admin():
-    if admin_exists():
+    if setup_completed():
         return redirect(url_for("auth.login"))
     return render_template("auth/setup.html")
 
@@ -46,7 +46,11 @@ def setup_admin():
 @bp.post("/setup")
 @limiter.limit("5 per hour")
 def create_initial_admin():
-    if admin_exists():
+    if setup_completed():
+        log_audit("auth.setup_admin", resource_type="auth",
+                  resource_name=request.form.get("email", "").strip().lower(),
+                  severity="warning", status="failure",
+                  detail={"reason": "setup ya completado"}, actor_email="anonimo")
         return redirect(url_for("auth.login"))
 
     password = request.form["password"]
@@ -60,12 +64,14 @@ def create_initial_admin():
         flash("El correo ya existe.", "danger")
         return redirect(url_for("auth.setup_admin"))
 
-    create_user(
+    admin = create_user(
         email=request.form["email"],
         name=request.form["name"],
         password=password,
         role=ROLE_ADMIN,
     )
+    log_audit("auth.setup_admin", resource_type="auth", resource_name=admin.email,
+              severity="critical", actor_email=admin.email, actor_id=admin.id)
     flash("Admin inicial creado. Ahora puedes iniciar sesion.", "success")
     return redirect(url_for("auth.login"))
 
@@ -74,7 +80,7 @@ def create_initial_admin():
 def login():
     if current_user.is_authenticated:
         return redirect(url_for("proxy.dashboard"))
-    if not admin_exists():
+    if not setup_completed():
         return redirect(url_for("auth.setup_admin"))
     return render_template("auth/login.html")
 
@@ -82,7 +88,7 @@ def login():
 @bp.post("/login")
 @limiter.limit(lambda: current_app.config["LOGIN_RATELIMIT"])
 def login_post():
-    if not admin_exists():
+    if not setup_completed():
         return redirect(url_for("auth.setup_admin"))
 
     email = request.form["email"].strip().lower()
@@ -117,7 +123,7 @@ def logout():
 
 @bp.get("/forgot-password")
 def forgot_password():
-    if not admin_exists():
+    if not setup_completed():
         return redirect(url_for("auth.setup_admin"))
     return render_template("auth/forgot_password.html")
 
@@ -125,7 +131,7 @@ def forgot_password():
 @bp.post("/forgot-password")
 @limiter.limit("3 per hour")
 def forgot_password_post():
-    if not admin_exists():
+    if not setup_completed():
         return redirect(url_for("auth.setup_admin"))
 
     user = User.query.filter_by(email=request.form["email"].strip().lower(), is_active=True).first()

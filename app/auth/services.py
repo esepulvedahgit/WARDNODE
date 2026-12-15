@@ -7,7 +7,18 @@ from app.extensions import db
 from app.models import PasswordResetToken, ROLE_ADMIN, User
 
 
-def admin_exists() -> bool:
+def setup_completed() -> bool:
+    """True en cuanto existe cualquier usuario.
+
+    El asistente /auth/setup es público, así que solo debe abrirse en una
+    instalación vacía. No se basa en que haya un admin *activo*: si el último
+    admin quedara desactivado, un anónimo podría crearse un admin nuevo.
+    La recuperación en ese caso es por CLI (`flask create-admin`).
+    """
+    return db.session.query(User.id).first() is not None
+
+
+def active_admin_exists() -> bool:
     return db.session.query(User.id).filter_by(role=ROLE_ADMIN, is_active=True).first() is not None
 
 
