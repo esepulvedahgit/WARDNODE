@@ -64,3 +64,6 @@ esepulvedah@*
 my_arquitectura/
 SECURITY.md
 CLAUDE.md
+
+## Override de compose propio de cada máquina
+docker-compose.local.yml

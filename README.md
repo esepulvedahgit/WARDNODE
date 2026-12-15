@@ -39,7 +39,7 @@ Despliega WardNode en cualquier VPS Ubuntu 22.04/24.04 o Debian con **un solo co
 curl -fsSL https://raw.githubusercontent.com/esepulvedahgit/WARDNODE/main/quick-deploy.sh | sudo bash
 ```
 
-El script instala Docker si no está presente, clona el repositorio en `/opt/wardnode`, genera todos los secretos seguros de forma automática y levanta el stack completo de producción. Al terminar te indica la URL para crear el primer administrador (el asistente `/auth/setup` solo está disponible mientras la base de datos no tiene usuarios).
+El script instala Docker si no está presente, clona el repositorio en `/opt/wardnode`, libera los puertos 80, 443 y 5000 (detiene, con confirmación, cualquier nginx/apache u otro contenedor que los use), genera todos los secretos seguros de forma automática y levanta el stack completo de producción. Al terminar te indica la URL para crear el primer administrador (el asistente `/auth/setup` solo está disponible mientras la base de datos no tiene usuarios).
 
 > Ver la sección [**Producción / VPS — Deploy de un click**](#producción--vps--deploy-de-un-click) para el detalle completo de los pasos post-instalación (DNS, TLS, cookie segura).
 
@@ -276,6 +276,7 @@ wardnode/
 ├── quick-deploy.sh                 # Deploy de un click: instala Docker, clona, genera secretos, levanta
 ├── deploy-vps.sh                   # Deploy avanzado: valida env, precarga imágenes, up -d
 ├── scripts/build-prod.sh           # Construye las imágenes propias (console, proxy, bouncer)
+├── scripts/free-ports.sh           # Libera 80/443/5000 (detiene servicios o contenedores ajenos)
 ├── Dockerfile                      # Imagen de la consola Flask
 ├── .github/workflows/security.yml  # CI de seguridad para los PR hacia main
 ├── .env.example                    # Variables de entorno para desarrollo
@@ -474,10 +475,10 @@ curl -fsSL https://raw.githubusercontent.com/esepulvedahgit/WARDNODE/main/quick-
 
 El script detecta automáticamente que corre desde un pipe, se re-descarga a un temporal y se re-ejecuta con la terminal real — los prompts interactivos funcionan sin ninguna acción extra.
 
-**Alternativa con variables de entorno** (útil para automatización/CI, sin prompts interactivos):
+**Alternativa con variables de entorno** (útil para automatización/CI, sin prompts interactivos). `WARDNODE_FREE_PORTS=yes` autoriza a detener lo que ocupe los puertos 80/443/5000 sin preguntar:
 
 ```bash
-WARDNODE_DOMAIN=panel.tudominio.com WARDNODE_IP=1.2.3.4 \
+WARDNODE_DOMAIN=panel.tudominio.com WARDNODE_IP=1.2.3.4 WARDNODE_FREE_PORTS=yes \
   curl -fsSL https://raw.githubusercontent.com/esepulvedahgit/WARDNODE/main/quick-deploy.sh | sudo -E bash
 ```
 
@@ -490,11 +491,15 @@ sudo bash /opt/wardnode/quick-deploy.sh
 **Qué hace el script automáticamente:**
 1. Instala Docker + Compose v2 si no están presentes (vía `get.docker.com`).
 2. Clona el repositorio en `/opt/wardnode` (o actualiza si ya existe).
-3. Pide el dominio que usarás y detecta la IP pública de la VPS.
-4. Genera todos los secretos seguros (`SECRET_KEY`, `WARDNODE_SECRET_KEY`, contraseñas de BD, Redis y Grafana) en `.env.prod`.
-5. Agrega la IP de la VPS a `TRUSTED_HOSTS` para que puedas entrar a la consola por `http://IP:5000/auth/setup` antes de configurar el DNS.
+3. Libera los puertos que usa el stack: **80/443** (proxy WAF) y **5000** (consola). Cualquier servicio del host (nginx, apache2, caddy…) o contenedor ajeno a WardNode que los ocupe se detiene y se deshabilita, previa confirmación. Lo hace `scripts/free-ports.sh`, que indica cómo restaurar cada servicio.
+4. Pide el dominio que usarás y detecta la IP pública de la VPS.
+5. Genera todos los secretos seguros (`SECRET_KEY`, `WARDNODE_SECRET_KEY`, contraseñas de BD, Redis y Grafana) en `.env.prod`, y agrega la IP a `TRUSTED_HOSTS` para entrar por `http://IP:5000` antes de configurar el DNS.
 6. Construye las imágenes Docker propias desde el código fuente.
 7. Levanta el stack completo de producción.
+
+Al terminar indica el siguiente paso según el estado de la base de datos: el asistente `/auth/setup` en una instalación nueva, o el login (y `flask create-admin` para recuperar el acceso) si ya había usuarios.
+
+> **Puertos ocupados por otro servicio**: si el servidor ya publica webs con otro nginx/apache, al detenerlo esas webs dejan de responder. Para mantenerlas, regístralas como sitios en WardNode y quedarán servidas a través del WAF.
 
 **Una vez desplegado**, sigue estos pasos desde la URL que muestra el script:
 
@@ -502,7 +507,7 @@ sudo bash /opt/wardnode/quick-deploy.sh
 |------|--------|
 | 1 | `http://<IP>:5000/auth/setup` → crear el primer administrador (solo disponible con la base de datos vacía) |
 | 2 | Apuntar el DNS de tu dominio a `<IP>` en tu proveedor |
-| 3 | Configurar TLS desde la interfaz web (instrucciones en el primer inicio de sesión) |
+| 3 | En **Ajustes → Acceso al panel**, registrar el dominio como sitio de la consola y emitir su certificado Let's Encrypt desde el detalle del sitio |
 | 4 | Cuando el dominio cargue por HTTPS, editar `.env.prod` → `SESSION_COOKIE_SECURE=true` y `docker compose -f docker-compose.vps.yml restart console` |
 
 OBS (Grafana) y CrowdSec ya quedan corriendo tras el deploy. Solo el módulo **WF (UFW)** se instala desde el panel `/modules/` vía SSH con la llave del admin — no requiere acción en este punto.
@@ -528,7 +533,7 @@ bash scripts/build-prod.sh
 bash deploy-vps.sh
 ```
 
-`deploy-vps.sh` verifica que todas las variables obligatorias estén definidas antes de arrancar (y genera `WARDNODE_DDOS_BOUNCER_KEY` si falta), crea el symlink `.env → .env.prod` para comandos manuales, y levanta el stack completo: **console, docker-proxy, proxy, db, redis, alloy, loki, prometheus, nginx-exporter, grafana, crowdsec, crowdsec-bouncer**. Al final reconcilia la bouncer key en el LAPI de CrowdSec.
+`deploy-vps.sh` verifica que todas las variables obligatorias estén definidas antes de arrancar (y genera `WARDNODE_DDOS_BOUNCER_KEY` si falta), crea el symlink `.env → .env.prod` para comandos manuales, comprueba que los puertos 80/443/5000 no los ocupe nada ajeno a WardNode (si es así, se detiene sin tocar nada: libéralos con `sudo bash scripts/free-ports.sh`) y levanta el stack completo: **console, docker-proxy, proxy, db, redis, alloy, loki, prometheus, nginx-exporter, grafana, crowdsec, crowdsec-bouncer**. Al final reconcilia la bouncer key en el LAPI de CrowdSec.
 
 OBS y CrowdSec quedan operativos desde el primer arranque (servicios del sistema). Desde el panel de módulos solo se activa **WardNode WF** (y SOC, que no levanta contenedores).
 

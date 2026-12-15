@@ -7,13 +7,21 @@
 # Uso local (si ya tienes el repo):
 #   sudo bash quick-deploy.sh
 #
+# Sin prompts (automatización): WARDNODE_DOMAIN, WARDNODE_IP y
+# WARDNODE_FREE_PORTS=yes (autoriza a detener lo que ocupe 80/443/5000).
+#
 # Qué hace este script:
 #   1. Instala Docker + Compose v2 si no están presentes.
 #   2. Clona el repositorio en /opt/wardnode (o actualiza si ya existe).
-#   3. Pide el dominio y detecta la IP pública de la VPS.
-#   4. Genera automáticamente todos los secretos seguros en .env.prod.
-#   5. Construye las imágenes Docker propias (console, proxy, crowdsec-bouncer).
-#   6. Levanta el stack de producción con deploy-vps.sh.
+#   3. Libera los puertos 80, 443 y 5000: detiene y deshabilita cualquier
+#      servicio (nginx, apache2…) o contenedor ajeno a WardNode que los use.
+#   4. Pide el dominio y detecta la IP pública de la VPS.
+#   5. Genera automáticamente todos los secretos seguros en .env.prod.
+#   6. Construye las imágenes Docker propias (console, proxy, crowdsec-bouncer).
+#   7. Levanta el stack de producción con deploy-vps.sh.
+#
+# Puertos: el proxy WAF escucha en 80/443 (sitios protegidos y, una vez
+# configurado su dominio, el panel) y la consola en 5000 (primer acceso).
 #
 # Contenedores que quedan activos (todos arrancan con el despliegue):
 #   console · docker-proxy · proxy (WAF) · db (PostgreSQL) · redis
@@ -89,7 +97,7 @@ info "Tiempo estimado: 5–15 minutos (según velocidad de red)."
 echo ""
 
 # ── 1. Verificar / instalar Docker ────────────────────────────────────────────
-step "1/6 · Verificando Docker"
+step "1/7 · Verificando Docker"
 
 ensure_docker() {
   local docker_ok=true
@@ -133,7 +141,7 @@ ensure_docker() {
 ensure_docker
 
 # ── 2. Clonar / actualizar repositorio ───────────────────────────────────────
-step "2/6 · Preparando código fuente"
+step "2/7 · Preparando código fuente"
 
 PROJECT_DIR=""
 
@@ -160,8 +168,19 @@ fi
 
 cd "$PROJECT_DIR"
 
-# ── 3. Datos interactivos del operador ────────────────────────────────────────
-step "3/6 · Configurando entorno"
+# ── 3. Liberar los puertos del stack ──────────────────────────────────────────
+# El proxy WAF (network_mode host) necesita 80/443 y la consola 5000. Si otro
+# servicio los ocupa, el contenedor no arranca. Se hace antes de construir las
+# imágenes para no descubrir el conflicto tras varios minutos de build.
+step "3/7 · Liberando los puertos 80, 443 y 5000"
+if ! bash "${PROJECT_DIR}/scripts/free-ports.sh"; then
+  err "WardNode necesita los puertos 80, 443 y 5000 libres."
+  err "Revisa qué los usa (sudo ss -ltnp) y vuelve a ejecutar el script."
+  exit 1
+fi
+
+# ── 4. Datos interactivos del operador ────────────────────────────────────────
+step "4/7 · Configurando entorno"
 
 # Detectar IP pública
 detect_public_ip() {
@@ -268,8 +287,8 @@ echo ""
 ok "Dominio : ${BOLD}${DOMAIN}${RESET}"
 ok "IP VPS  : ${BOLD}${PUBLIC_IP}${RESET}"
 
-# ── 4. Generar .env.prod ──────────────────────────────────────────────────────
-step "4/6 · Generando variables de entorno seguras"
+# ── 5. Generar .env.prod ──────────────────────────────────────────────────────
+step "5/7 · Generando variables de entorno seguras"
 
 # ── Generadores de secretos ────────────────────────────────────────────────
 rand_hex() {
@@ -376,8 +395,8 @@ if [[ "$ENV_EXISTED" == "false" ]]; then
 
 fi
 
-# ── 5. Construir imágenes Docker propias ──────────────────────────────────────
-step "5/6 · Construyendo imágenes Docker"
+# ── 6. Construir imágenes Docker propias ──────────────────────────────────────
+step "6/7 · Construyendo imágenes Docker"
 echo ""
 info "Delegando en scripts/build-prod.sh: construye las 3 imágenes con --pull"
 info "y exporta tarballs a dist/. El proxy compila ngx_http_geoip2_module — ~5 min."
@@ -387,14 +406,28 @@ bash "${PROJECT_DIR}/scripts/build-prod.sh"
 
 ok "Imágenes construidas correctamente."
 
-# ── 6. Desplegar stack de producción ─────────────────────────────────────────
-step "6/6 · Desplegando stack de producción"
+# ── 7. Desplegar stack de producción ─────────────────────────────────────────
+step "7/7 · Desplegando stack de producción"
 echo ""
 info "Descargando imágenes de terceros (Grafana, Loki, CrowdSec...)."
 info "Luego levantando el stack completo..."
 echo ""
 
 bash "${PROJECT_DIR}/deploy-vps.sh"
+
+# ── ¿La base de datos ya tiene usuarios? ─────────────────────────────────────
+# /auth/setup solo se abre con la base de datos vacía. En un redeploy no tiene
+# sentido mandar al operador allí. La tabla la crea la consola al arrancar
+# (flask db-setup), así que se espera un poco a que exista.
+_env_get() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | cut -d= -f2- | tr -d '"'"'"' '; }
+USER_COUNT=""
+for _ in $(seq 1 20); do
+  USER_COUNT="$(docker exec wardnode-db psql -U "$(_env_get POSTGRES_USER)" -d "$(_env_get POSTGRES_DB)" \
+    -tAc 'SELECT count(*) FROM "user"' 2>/dev/null | tr -d '[:space:]')" || true
+  [[ "$USER_COUNT" =~ ^[0-9]+$ ]] && break
+  USER_COUNT=""
+  sleep 3
+done
 
 # ── Mensaje final ─────────────────────────────────────────────────────────────
 echo ""
@@ -413,10 +446,23 @@ echo "  WardNode WF (UFW) → instalar desde /modules/ vía SSH con llave del ad
 echo ""
 hr
 echo ""
-echo -e "${BOLD}${GREEN}PASO 1 — Crear el primer administrador${RESET}"
-echo ""
-echo -e "  Abre en tu navegador:"
-echo -e "  ${CYAN}http://${PUBLIC_IP}:5000/auth/setup${RESET}"
+if [[ -n "$USER_COUNT" && "$USER_COUNT" != "0" ]]; then
+  echo -e "${BOLD}${GREEN}PASO 1 — Entrar al panel${RESET}"
+  echo ""
+  echo "  La base de datos ya tiene ${USER_COUNT} usuario(s): el asistente de setup"
+  echo "  está cerrado. Entra con tu cuenta en:"
+  echo -e "  ${CYAN}http://${PUBLIC_IP}:5000/auth/login${RESET}"
+  echo ""
+  echo "  ¿Sin acceso de administrador? Crea uno desde el servidor:"
+  echo -e "  ${CYAN}cd ${PROJECT_DIR} && docker compose -f docker-compose.vps.yml exec console flask create-admin${RESET}"
+else
+  echo -e "${BOLD}${GREEN}PASO 1 — Crear el primer administrador${RESET}"
+  echo ""
+  echo -e "  Abre en tu navegador:"
+  echo -e "  ${CYAN}http://${PUBLIC_IP}:5000/auth/setup${RESET}"
+  echo ""
+  echo "  El asistente solo está disponible mientras no exista ningún usuario."
+fi
 echo ""
 echo -e "${BOLD}${GREEN}PASO 2 — Apuntar el DNS${RESET}"
 echo ""
@@ -425,8 +471,10 @@ echo -e "  ${BOLD}${DOMAIN}${RESET}  →  ${BOLD}${PUBLIC_IP}${RESET}"
 echo ""
 echo -e "${BOLD}${GREEN}PASO 3 — Configurar TLS${RESET}"
 echo ""
-echo "  Para añadir TLS a la consola, sigue las instrucciones que aparecen"
-echo "  al primer inicio de sesión en la interfaz web."
+echo "  En Ajustes → Acceso al panel, registra ${DOMAIN} como sitio de la consola."
+echo "  El proxy WAF (puertos 80/443) lo servirá y podrás emitir el certificado"
+echo "  Let's Encrypt desde el detalle del sitio. Después, el panel se usa por"
+echo -e "  ${CYAN}https://${DOMAIN}${RESET} y el puerto 5000 se puede cerrar desde WardNode WF."
 echo ""
 echo -e "${BOLD}${YELLOW}PASO 4 — Activar cookie segura (una vez el dominio cargue por HTTPS)${RESET}"
 echo ""
