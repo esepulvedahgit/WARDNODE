@@ -12,7 +12,7 @@
 ![Loki](https://img.shields.io/badge/Loki-3-F46800?style=flat-square&logo=grafana&logoColor=white)
 ![Prometheus](https://img.shields.io/badge/Prometheus-latest-E6522C?style=flat-square&logo=prometheus&logoColor=white)
 ![pytest](https://img.shields.io/badge/pytest-8.0-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
-![Version](https://img.shields.io/badge/versión-1.0.0-brightgreen?style=flat-square)
+![Version](https://img.shields.io/badge/versión-1.1.0-brightgreen?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 **WardNode** es una consola de administración Flask para un stack de proxy inverso Nginx + ModSecurity + OWASP CRS. Separa el **plano de gestión** (consola Flask, puerto 5000) del **plano de tráfico** (proxy Nginx, puertos 80/443): la consola escribe configuración Nginx a disco y el proxy la lee, sin manejar tráfico de usuario directamente.
 
-Cuatro módulos opcionales extienden la consola con capacidades de gestión del host: **WardNode WF** (firewall UFW), **WardNode OBS** (observabilidad Grafana/Loki/Prometheus), **WardNode SOC** (correlación de incidentes, análisis LLM y scoring ML) y **WardNode CrowdSec** (IDS/IPS). Cada pantalla de la consola incluye una página de **ayuda embebida** accesible desde el botón "Documentación".
+Cuatro módulos extienden la consola: **WardNode OBS** (observabilidad Grafana/Loki/Prometheus) y **WardNode CrowdSec** (IDS/IPS) arrancan siempre con el despliegue; **WardNode WF** (firewall UFW del host) y **WardNode SOC** (correlación de incidentes, análisis LLM, scoring ML y bloqueo automático) se activan desde el panel. Cada pantalla de la consola incluye una página de **ayuda embebida** accesible desde el botón "Documentación".
 
 <p align="center">
   <a href="https://ko-fi.com/esepulvedah">
@@ -39,7 +39,7 @@ Despliega WardNode en cualquier VPS Ubuntu 22.04/24.04 o Debian con **un solo co
 curl -fsSL https://raw.githubusercontent.com/esepulvedahgit/WARDNODE/main/quick-deploy.sh | sudo bash
 ```
 
-El script instala Docker si no está presente, clona el repositorio en `/opt/wardnode`, genera todos los secretos seguros de forma automática y levanta el stack completo de producción. Al terminar te indica la URL para crear el primer administrador.
+El script instala Docker si no está presente, clona el repositorio en `/opt/wardnode`, genera todos los secretos seguros de forma automática y levanta el stack completo de producción. Al terminar te indica la URL para crear el primer administrador (el asistente `/auth/setup` solo está disponible mientras la base de datos no tiene usuarios).
 
 > Ver la sección [**Producción / VPS — Deploy de un click**](#producción--vps--deploy-de-un-click) para el detalle completo de los pasos post-instalación (DNS, TLS, cookie segura).
 
@@ -50,11 +50,12 @@ El script instala Docker si no está presente, clona el repositorio en `/opt/war
 ### Backend
 | Tecnología | Versión | Rol |
 |---|---|---|
-| ![Python](https://img.shields.io/badge/-Python-3776AB?style=flat-square&logo=python&logoColor=white) | 3.12+ | Runtime |
-| ![Flask](https://img.shields.io/badge/-Flask-000000?style=flat-square&logo=flask&logoColor=white) | 3.0 | Framework web |
-| ![SQLAlchemy](https://img.shields.io/badge/-SQLAlchemy-D71F00?style=flat-square) | 3.1 (Flask-SQLAlchemy) | ORM |
-| ![Alembic](https://img.shields.io/badge/-Alembic-6BA539?style=flat-square) | 4.0 (Flask-Migrate) | Migraciones |
-| ![Gunicorn](https://img.shields.io/badge/-Gunicorn-499848?style=flat-square&logo=gunicorn&logoColor=white) | 22 | Servidor WSGI (producción) |
+| ![Python](https://img.shields.io/badge/-Python-3776AB?style=flat-square&logo=python&logoColor=white) | 3.12+ | Runtime (imagen `python:3.12-slim-bookworm`) |
+| ![Flask](https://img.shields.io/badge/-Flask-000000?style=flat-square&logo=flask&logoColor=white) | ≥ 3.0 | Framework web |
+| ![SQLAlchemy](https://img.shields.io/badge/-SQLAlchemy-D71F00?style=flat-square) | ≥ 3.1 (Flask-SQLAlchemy) | ORM |
+| ![Alembic](https://img.shields.io/badge/-Alembic-6BA539?style=flat-square) | ≥ 4.0 (Flask-Migrate) | Migraciones |
+| Flask-Login / Flask-WTF | ≥ 0.6 / ≥ 1.2 | Sesiones, RBAC y CSRF |
+| ![Gunicorn](https://img.shields.io/badge/-Gunicorn-499848?style=flat-square&logo=gunicorn&logoColor=white) | ≥ 22 | Servidor WSGI (producción) |
 
 ### Frontend
 | Tecnología | Rol |
@@ -95,6 +96,7 @@ El script instala Docker si no está presente, clona el repositorio en `/opt/war
 ![MaxMind](https://img.shields.io/badge/-MaxMind%20GeoLite2-003399?style=flat-square)
 ![paramiko](https://img.shields.io/badge/-paramiko%20SSH-4A4A4A?style=flat-square)
 ![Flask‑Limiter](https://img.shields.io/badge/-Flask--Limiter%203.8-4A4A4A?style=flat-square)
+![Docker SDK](https://img.shields.io/badge/-Docker%20SDK-2496ED?style=flat-square&logo=docker&logoColor=white)
 ![scikit-learn](https://img.shields.io/badge/-scikit--learn-F7931E?style=flat-square&logo=scikit-learn&logoColor=white)
 ![httpx](https://img.shields.io/badge/-httpx-4A4A4A?style=flat-square)
 ![pyzipper](https://img.shields.io/badge/-pyzipper%20AES--256-4A4A4A?style=flat-square)
@@ -133,11 +135,13 @@ OBS (arranca con el stack):
   Alloy ──► Loki (logs) + Prometheus (métricas) ──► Grafana :3000
 CrowdSec (arranca con el stack):
   crowdsec (LAPI 127.0.0.1:9080) ──► crowdsec-bouncer (nftables)
+WF (se activa desde el panel):
+  console ──► socket Unix ──► wardnode-wf-agent.py (host, systemd) ──► ufw / iptables
 ```
 
 ### Workers en segundo plano
 
-La consola arranca seis hilos daemon en startup. En producción con Gunicorn multi-worker, un advisory lock de PostgreSQL garantiza que solo un proceso ejecuta cada ciclo:
+La consola arranca siete hilos daemon en startup. En producción con Gunicorn multi-worker, un advisory lock de PostgreSQL garantiza que solo un proceso ejecuta cada ciclo:
 
 | Hilo | Advisory lock | Función |
 |---|---|---|
@@ -145,8 +149,9 @@ La consola arranca seis hilos daemon en startup. En producción con Gunicorn mul
 | `rawlog-worker` | 815004 | Persiste log crudo en `modsec_raw_log` |
 | `syslog-forwarder` | 815005 | Reenvía WAF events + audit log a SIEM (RFC5424) |
 | `soc-worker` | 815001 | Correlación de incidentes + ML (cada N min.) |
-| `backup-scheduler` | 815002 | Backup cifrado diario a hora configurable |
-| `crowdsec-ingest` | — | Lee alertas CrowdSec → `DdosBanEvent` |
+| `backup-worker` | 815002 | Backup cifrado diario a hora configurable |
+| `port-monitor` | 815003 | Avisa por correo (cada 6 h) si hay puertos Docker expuestos sin proteger (requiere WF y SMTP) |
+| `ddos-ingest` | — | Lee alertas CrowdSec → `DdosBanEvent` |
 
 ### Pipeline de generación de configuración
 
@@ -169,8 +174,11 @@ reload_nginx()  (docker exec nginx -s reload)
 ```
 Flask container ─── Unix socket ─── wardnode-wf-agent.py (root:wardnode)
 socket_client.py                    systemd: wardnode-wf.service
-  └── validación 1                  └── validación 2 + subprocess ufw/iptables
+  └── validación 1                  └── validación 2 + guardas anti-bloqueo
+                                        + subprocess ufw/iptables
 ```
+
+Toda operación del firewall queda registrada en Auditoría (`wf.*`), con `status=failure` si el agente la rechaza.
 
 ---
 
@@ -185,9 +193,12 @@ wardnode/
 │   ├── email.py                    # send_email() — wrapper SMTP con adjuntos
 │   ├── encryption.py               # encrypt_secret() / decrypt_secret() (Fernet)
 │   ├── extensions.py               # Instancias db, login_manager, limiter, csrf
-│   ├── security.py                 # Decoradores @roles_required, utilidades
+│   ├── security.py                 # Cabeceras de seguridad y manejadores de error/CSRF
 │   │
 │   ├── auth/                       # Blueprint /auth — login, TOTP, usuarios, reset
+│   │   ├── decorators.py           # @roles_required
+│   │   ├── password_policy.py      # Política de contraseñas (backend + UI)
+│   │   └── services.py             # Alta de usuarios, setup inicial, tokens de reset
 │   ├── proxy/                      # Blueprint /proxy — WAF, sitios, reglas, GeoIP
 │   │   ├── routes.py               # Rutas de gestión + 4 rutas /docs
 │   │   ├── services.py             # render_nginx_configs(), bot challenge HTML
@@ -202,8 +213,9 @@ wardnode/
 │   │   └── geoip_blocklist.py      # Regenera 00-geoip.conf + recarga
 │   │
 │   ├── modules/                    # Blueprint /modules — WF / OBS / SOC / CrowdSec / Sys
-│   │   ├── routes.py               # Toggle módulos, inyección obs.conf, rutas /docs
-│   │   └── socket_client.py        # Cliente Unix socket → wf-agent
+│   │   ├── routes.py               # Toggle módulos, WF, OBS, CrowdSec, contenedores, /docs
+│   │   ├── socket_client.py        # Cliente Unix socket → wf-agent
+│   │   └── port_monitor.py         # Thread: alerta de puertos Docker expuestos
 │   │
 │   ├── soc/                        # Blueprint /soc — Security Operations Center
 │   │   ├── worker.py               # Thread: ciclo detección + ML (advisory lock 815001)
@@ -232,7 +244,7 @@ wardnode/
 │   │   ├── helpers.py              # log_audit() — escritura segura con SAVEPOINT
 │   │   └── routes.py               # KPI cards, timeline, CSV export, /audit/docs
 │   │
-│   └── main/                       # Blueprint / — root redirect, /status JSON
+│   └── main/                       # Blueprint / — redirección raíz y páginas de estado
 │
 ├── proxy/                          # Imagen Docker del proxy
 │   ├── Dockerfile                  # Añade ngx_http_geoip2_module sobre OWASP CRS base
@@ -250,11 +262,12 @@ wardnode/
 │
 ├── host-agent/
 │   ├── wardnode-wf-agent.py        # Daemon privilegiado UFW/iptables vía Unix socket
-│   ├── install.sh                  # Instala UFW, rsyslog, CrowdSec; crea servicio systemd
-│   └── wardnode-wf.service         # Unit de systemd
+│   ├── install.sh                  # Instala UFW, rsyslog e iptables-persistent; crea el servicio systemd
+│   ├── wardnode-wf.service         # Unit de systemd
+│   └── wardnode-set-ipv6.sh        # Helper para activar/desactivar IPv6 en UFW
 │
 ├── generated/nginx/                # Configs generadas (git-ignored, montadas en proxy)
-├── tests/                          # 13 módulos, 492 tests (pytest)
+├── tests/                          # 15 módulos, 564 tests (pytest)
 ├── docs/                           # architecture.md, deployment.md, security-baseline.md
 │                                   # frontend-guidelines.md, testing-strategy.md, adr/
 ├── docker-compose.yml              # Stack de desarrollo
@@ -262,11 +275,12 @@ wardnode/
 ├── docker-compose.vps.yml          # Stack de producción (VPS, incluye Redis)
 ├── quick-deploy.sh                 # Deploy de un click: instala Docker, clona, genera secretos, levanta
 ├── deploy-vps.sh                   # Deploy avanzado: valida env, precarga imágenes, up -d
+├── scripts/build-prod.sh           # Construye las imágenes propias (console, proxy, bouncer)
 ├── Dockerfile                      # Imagen de la consola Flask
+├── .github/workflows/security.yml  # CI de seguridad para los PR hacia main
 ├── .env.example                    # Variables de entorno para desarrollo
 ├── .env.prod.example               # Variables de entorno para producción (plantilla)
-├── CHANGELOG.md
-└── SECURITY.md
+└── CHANGELOG.md
 ```
 
 ---
@@ -325,7 +339,7 @@ Pipeline automático sobre `AttackEvent`:
 - Zip AES-256 (pyzipper) con: volcado PostgreSQL (`pg_dump -Fc`), certificados TLS, estado UFW, manifest con checksums SHA-256.
 - **Nunca incluye** `WARDNODE_SECRET_KEY` ni `.env` — deben guardarse por separado.
 - Scheduler diario configurable con retención automática y notificación por email.
-- Restauración por UI (re-autenticación admin + TOTP + confirmación `RESTAURAR`) o CLI.
+- Restauración por UI (re-autenticación con contraseña + TOTP si está activo + confirmación `RESTAURAR`) o CLI.
 
 ### Syslog RFC5424 — reenvío a SIEM
 Thread daemon que reenvía eventos WAF (`modsec_raw_log`) y entradas de auditoría (`audit_log`) a un servidor syslog externo vía UDP o TCP (RFC6587 octet-counting). Semántica at-least-once con cursores incrementales.
@@ -333,29 +347,52 @@ Thread daemon que reenvía eventos WAF (`modsec_raw_log`) y entradas de auditor�
 ### TOTP 2FA
 Autenticación de dos factores basada en TOTP (RFC 6238) por usuario. Secreto almacenado cifrado con Fernet. Flujo de enrollment con QR code en la UI.
 
+### Contraseñas y sesiones
+- Política única para backend y UI: mínimo 12 caracteres con mayúscula, minúscula, número y símbolo.
+- Cambiar la contraseña invalida todas las sesiones abiertas del usuario; desactivar una cuenta corta su sesión en la siguiente petición.
+
 ### Audit Log
-Registro de todas las acciones del operador (cambios de config, inicios de sesión, errores). Dashboard con KPI cards, timeline y exportación CSV. Escritura segura con `SAVEPOINT` de SQLAlchemy.
+Registro de las acciones del operador (cambios de config, inicios de sesión, operaciones del firewall, alta y baja de usuarios, creación del admin inicial, errores). Dashboard con KPI cards, timeline y exportación CSV. Escritura segura con `SAVEPOINT` de SQLAlchemy.
 
 ### Roles
-| Rol | Capacidades |
-|---|---|
-| `admin` | Gestión de usuarios + todas las acciones del proxy y módulos |
-| `operator` | Todas las acciones del proxy y módulos WF/OBS; sin gestión de usuarios, ajustes ni backups |
-| `reader` | Solo lectura de paneles, eventos, logs y SOC (vista); sin modificar configuración |
+Permisos actuales, aplicados en el backend con `@roles_required`:
+
+| Rol | Puede | No puede |
+|---|---|---|
+| `admin` | Todo: usuarios, ajustes, backups, auditoría, módulos, contenedores | — |
+| `operator` | Crear y editar sitios (WAF, reglas, TLS, cabeceras, tráfico, GeoIP, Nginx extra); ver eventos y log crudo; reglas WF, inicializar UFW, IPv6, protección de puertos Docker y límite SSH; ban/unban en CrowdSec; ver OBS; cambiar estado de incidentes SOC y pedir análisis IA | Usuarios, ajustes, backups, auditoría, panel de módulos, contenedores, borrar sitios, instalar el agente WF, abrir/cerrar el puerto 5000, IPs seguras de CrowdSec, configuración SOC |
+| `reader` | Ver dashboard, sitios, eventos (y exportar CSV), SOC y OBS | Cualquier cambio; WF, CrowdSec y log crudo |
+
+En Grafana, `admin` entra como *Editor* y el resto como *Viewer*. El test `tests/test_permissions_matrix.py` recorre todas las rutas con los tres roles y falla si los permisos reales cambian sin declararlo.
+
+### Primer administrador y recuperación
+- `/auth/setup` solo está disponible mientras la base de datos no tiene ningún usuario. Queda auditado.
+- Si se pierde el acceso de administración (p. ej. ningún admin activo), se crea uno nuevo desde el servidor: `flask create-admin` (ver [comandos CLI](#producción--vps--deploy-manual-método-avanzado)).
 
 ### Recuperación de contraseña
 Tokens hasheados, de un solo uso, con expiración configurable (`PASSWORD_RESET_TOKEN_MINUTES`). Integración SMTP configurable.
 
 ---
 
-## 🧩 Módulos opcionales
+## 🧩 Módulos
 
-Los cuatro módulos se activan desde la consola (`/modules/`) y **requieren WardNode WF** como base (excepto OBS que también lo requiere por su dependencia de UFW para la red de contenedores).
+| Módulo | Cómo se activa | Dependencias |
+|---|---|---|
+| WardNode OBS | Siempre activo (servicio del sistema; arranca con el despliegue) | — |
+| WardNode CrowdSec | Siempre activo (servicio del sistema; arranca con el despliegue) | — |
+| WardNode WF | Desde el panel `/modules/` (instala el agente del host por SSH) | Dominio del panel configurado en Ajustes |
+| WardNode SOC | Desde el panel `/modules/` (no levanta contenedores) | WF activo y UFW operativo |
 
 ### WardNode WF — Firewall UFW
 Administra UFW del host sin exponer SSH. Comunica con un daemon `wardnode-wf-agent.py` (systemd, `root:wardnode`) a través de un socket Unix bind-montado. Validación doble: Flask valida antes de enviar; el agente revalida antes de ejecutar `ufw`/`iptables`.
 
-Funciones: allow/deny puertos e IPs, rate limiting de puertos (`limit_port`), protección del puerto de la consola, detección de puertos Docker expuestos, inicialización del firewall con política `deny incoming`.
+Funciones: allow/deny de puertos e IPs, límite de conexiones SSH, inicialización del firewall con política `deny incoming`, gestión de IPv6, detección y protección de puertos Docker expuestos (TCP/UDP, IPv4/IPv6) y tarjeta **Puerto 5000** con el estado real y botones para cerrar/abrir el acceso directo a la consola.
+
+Guardas contra perder el acceso al servidor:
+- Los bloqueos de IP se insertan al principio (`ufw prepend`), así que prevalecen sobre los ALLOW de 22/80/443.
+- El agente no deniega el puerto SSH real (detectado con `sshd -T`/`ss`) ni 80/443, no borra la última regla que permite SSH/web y exige el texto de la regla para borrarla. Rechaza `0.0.0.0/0` y `::/0`.
+- La consola impide bloquear la IP del propio administrador, las del servidor, las IPs seguras y el host SSH de gestión.
+- El puerto 5000 solo se cierra si la petición llegó por el dominio del panel, para comprobar antes que el dominio funciona.
 
 #### Logging de eventos UFW
 
@@ -383,15 +420,15 @@ Todo el stack (Alloy + Loki + Prometheus + nginx-exporter + Grafana) arranca con
 
 > **Log crudo ModSecurity:** disponible en la consola en la pestaña **Log** (`/proxy/logs`).
 
-Grafana se sirve en `/obs/` con autenticación por proxy a la sesión Flask.
+Grafana se sirve en `/obs/` con autenticación por proxy a la sesión Flask. Si se entra a la consola sin pasar por el proxy (p. ej. `IP:5000`), la pantalla de OBS muestra un aviso con el dominio del panel en vez del iframe.
 
 ### WardNode SOC — Centro de Operaciones
-Correlación automática de `AttackEvent` en `SocIncident`. El pipeline (detección → enriquecimiento → LLM → alertas → ML → SOAR) corre en el worker daemon `soc-worker`. Gated por `module_soc_enabled` + rol admin.
+Correlación automática de `AttackEvent` en `SocIncident`. El pipeline (detección → enriquecimiento → LLM → alertas → ML → SOAR) corre en el worker daemon `soc-worker`. Los tres roles ven incidentes y bitácora; `admin` y `operator` cambian su estado; la configuración es solo de `admin`.
 
 Configuración desde `/soc/config`: proveedores LLM y claves API (cifradas), opt-in de envío de datos, umbrales de alerta, habilitación del scoring ML, sincronización MITRE ATT&CK, y parámetros SOAR (método de bloqueo, severidad mínima, duración del ban).
 
 ### WardNode CrowdSec — IDS/IPS
-Integra CrowdSec para detección y bloqueo de amenazas (SSH brute-force, escaneos, etc.). Comunica con el contenedor `wardnode-crowdsec` vía **Docker SDK** (no el socket WF). El bouncer actúa sobre UFW.
+Integra CrowdSec para detección y bloqueo de amenazas (SSH brute-force, escaneos, etc.). Comunica con el contenedor `wardnode-crowdsec` vía **Docker SDK** (no el socket WF). El bouncer (`crowdsec-bouncer`) aplica los bans con nftables, sin interferir con UFW; su clave es `WARDNODE_DDOS_BOUNCER_KEY` en `.env.prod`.
 
 Funciones: visualización de decisiones activas, ban/unban manual, safe-IPs (no banear IPs del propio sistema), ingest automático de alertas CrowdSec → `DdosBanEvent`.
 
@@ -463,7 +500,7 @@ sudo bash /opt/wardnode/quick-deploy.sh
 
 | Paso | Acción |
 |------|--------|
-| 1 | `http://<IP>:5000/auth/setup` → crear el primer administrador |
+| 1 | `http://<IP>:5000/auth/setup` → crear el primer administrador (solo disponible con la base de datos vacía) |
 | 2 | Apuntar el DNS de tu dominio a `<IP>` en tu proveedor |
 | 3 | Configurar TLS desde la interfaz web (instrucciones en el primer inicio de sesión) |
 | 4 | Cuando el dominio cargue por HTTPS, editar `.env.prod` → `SESSION_COOKIE_SECURE=true` y `docker compose -f docker-compose.vps.yml restart console` |
@@ -497,17 +534,18 @@ OBS y CrowdSec quedan operativos desde el primer arranque (servicios del sistema
 
 > **Nota sobre `TRUSTED_HOSTS`**: para acceder a la consola por `http://IP:5000/auth/setup` antes de que el DNS resuelva, agrega la IP pública: `TRUSTED_HOSTS=tu-dominio.com,IP`. `localhost` y `127.0.0.1` se añaden automáticamente al arranque cuando hay algún dominio configurado.
 
-Los comandos CLI se ejecutan automáticamente en el entrypoint del contenedor en producción (`flask db-setup`, `flask ensure-geoip`, `flask grafana-provision-ro`). También disponibles manualmente:
+Los comandos `flask db-setup`, `flask ensure-geoip` y `flask grafana-provision-ro` se ejecutan automáticamente en el entrypoint del contenedor en producción. En el VPS se lanzan con `docker compose -f docker-compose.vps.yml exec console flask <comando>`:
 
 | Comando | Descripción |
 |---|---|
-| `flask db-setup` | `create_all` + stamp en DB nueva; `db upgrade` en existente |
+| `flask create-admin` | Crea un administrador (recuperación si no queda ninguno activo); pide correo, nombre y contraseña |
+| `flask db-setup` | `create_all` + stamp en DB nueva; `db upgrade` en existente; habilita OBS y CrowdSec |
 | `flask init-db` | Seed de categorías OWASP CRS |
 | `flask ensure-geoip` | Descarga GeoLite2-Country si hay credenciales MaxMind |
 | `flask render-configs` | Regenera todos los `.conf` de Nginx manualmente |
 | `flask reap-reset-tokens` | Elimina tokens de reset de contraseña expirados |
 | `flask reset-encrypted-secrets` | Borra todos los secretos cifrados (solo emergencia) |
-| `flask grafana-provision-ro` | Crea usuario de solo lectura en Grafana para PostgreSQL |
+| `flask grafana-provision-ro` | Crea el rol PostgreSQL de solo lectura que usa el datasource de Grafana |
 | `flask backup-create` | Genera un backup cifrado AES-256 ahora |
 | `flask backup-restore <zip>` | Restaura desde un zip (interactivo; `--yes` para omitir confirmación) |
 | `flask backup-prune [--keep N]` | Elimina backups más antiguos, retiene N (default: config) |
@@ -541,30 +579,36 @@ El aprovisionamiento de certificados se gestiona desde la interfaz web de la con
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
-| `SECRET_KEY` | `change-me` | Clave de sesión Flask — **cambiar en producción** |
+| `SECRET_KEY` | `dev-secret-key` | Clave de sesión Flask — **obligatoria en producción** (la consola no arranca con el valor por defecto) |
 | `WARDNODE_SECRET_KEY` | `""` | Clave Fernet para cifrar secretos (TOTP, SMTP, MaxMind, APIs SOC) |
 | `DATABASE_URL` | `sqlite:///app.db` | Docker usa `postgresql+psycopg://...` |
 | `PROXY_CONFIG_DIR` | `generated/nginx` | Directorio donde Flask escribe los `.conf` |
-| `GEOIP_DB_PATH` | `/app/data/geoip/GeoLite2-Country.mmdb` | Ruta a la base de datos GeoIP |
+| `GEOIP_DB_PATH` | `data/geoip/GeoLite2-Country.mmdb` | Ruta a la base de datos GeoIP |
 | `NGINX_CONTAINER_NAME` | `wardnode-proxy` | Contenedor proxy para Docker SDK (TLS) |
 | `WARDNODE_PROXY_CONTAINER` | `wardnode-proxy` | Contenedor del que se leen logs ModSecurity |
 | `WARDNODE_DB_CONTAINER` | `wardnode-db` | Contenedor para `pg_dump`/`pg_restore` (backups) |
 | `WARDNODE_CROWDSEC_CONTAINER` | `wardnode-crowdsec` | Contenedor CrowdSec para `cscli` vía Docker SDK |
 | `WARDNODE_BACKUP_DIR` | `/app/data/backups` | Directorio de almacenamiento de backups cifrados |
+| `WARDNODE_RAWLOG_ARCHIVE_DIR` | `/app/data/log-archives` | Directorio de los archivos cifrados del log crudo |
+| `WARDNODE_GRAFANA_URL` | `http://127.0.0.1:3000` | Grafana vista desde la consola y el proxy (en dev: `http://wardnode-grafana:3000`) |
+| `WN_CONSOLE_URL` | `http://console:5000` | Consola vista desde el proxy (`auth_request` de OBS) |
+| `WARDNODE_DDOS_BOUNCER_KEY` | — | Clave del bouncer de CrowdSec; la generan `quick-deploy.sh`/`deploy-vps.sh` |
+| `WF_SSH_HOST` | `host.docker.internal` | Host SSH usado para instalar el agente WF |
 | `WF_SOCKET_PATH` | `/app/sockets/wardnode-wf.sock` | Socket Unix del agente WF |
 | `SESSION_COOKIE_SECURE` | `false` | Poner `true` detrás de HTTPS en producción |
 | `RATELIMIT_STORAGE_URI` | `memory://` | Se construye como `redis://` si `REDIS_PASSWORD` está definida |
 | `REDIS_PASSWORD` | `""` | Contraseña Redis; activa storage compartido de rate-limit en producción |
 | `REDIS_HOST` | `127.0.0.1:6379` | Host:puerto de Redis |
-| `RATELIMIT_DEFAULT` | `200/day;50/hour` | Límite global por defecto |
-| `LOGIN_RATELIMIT` | `10/hour` | Límite específico para el endpoint de login |
+| `RATELIMIT_DEFAULT` | `200 per day;50 per hour` | Límite global por defecto |
+| `LOGIN_RATELIMIT` | `10 per hour` | Límite específico para el endpoint de login |
 | `PASSWORD_RESET_TOKEN_MINUTES` | `30` | Expiración de tokens de reset de contraseña |
 | `PASSWORD_RESET_SHOW_TOKEN` | `false` | Solo desarrollo — nunca activar en producción |
-| `PUBLIC_BASE_URL` | `""` | URL base pública para enlaces en emails de reset y alertas |
-| `GRAFANA_ADMIN_PASSWORD` | `wardnode` | Contraseña del admin de Grafana |
-| `GRAFANA_DB_USER` | `grafana_ro` | Usuario de solo lectura de Grafana en PostgreSQL |
+| `PUBLIC_BASE_URL` | `""` | URL base pública para enlaces en correos; **obligatoria en producción** y debe empezar por `https://` |
+| `TRUSTED_HOSTS` | `""` | Hosts aceptados en la cabecera `Host` (separados por comas); `localhost` y `127.0.0.1` se añaden solos |
+| `GRAFANA_ADMIN_PASSWORD` | `wardnode` en dev; obligatoria en `.env.prod` | Contraseña del admin de Grafana |
+| `GRAFANA_DB_USER` | `""` (`grafana_ro` en la plantilla) | Usuario de solo lectura de Grafana en PostgreSQL |
 | `GRAFANA_DB_PASSWORD` | `""` | Contraseña del usuario de solo lectura de Grafana |
-| `WARDNODE_PROJECT_DIR` | `""` | Ruta absoluta al proyecto en el host (necesaria para módulo OBS en VPS) |
+| `WARDNODE_PROJECT_DIR` | `/opt/wardnode` (VPS) | Ruta absoluta al proyecto en el host, montada en la consola |
 
 Ver `.env.example` y `.env.prod.example` para la lista completa con comentarios.
 
@@ -575,29 +619,35 @@ Ver `.env.example` y `.env.prod.example` para la lista completa con comentarios.
 ```bash
 source .venv/bin/activate
 
-pytest                     # todos los tests (492)
+pytest                     # todos los tests (564)
 pytest tests/test_proxy.py # módulo individual
 pytest -k "test_name"      # test específico
 pytest --cov=app           # con cobertura
 ```
 
-Los tests usan SQLite en memoria, CSRF y rate limiting desactivados. Fixtures: `app`, `client`, `user_factory`, `login_as`. Trece módulos de test cubren: proxy/WAF, autenticación, backups, módulos WF/OBS, seguridad, SOC, syslog, log crudo y páginas de documentación embebida.
+Para desarrollo instala también `requirements-dev.txt` (pytest, pytest-cov, pyyaml).
+
+Los tests usan SQLite en memoria, CSRF y rate limiting desactivados, y directorios temporales para backups y logs (pasan sin root). Fixtures: `app`, `client`, `user_factory`, `login_as`. Quince módulos de test cubren: proxy/WAF, autenticación, matriz de permisos por rol, backups, módulos WF/OBS, agente WF, seguridad, SOC, syslog, log crudo, dashboards de Grafana y páginas de documentación embebida.
+
+### CI de seguridad
+`.github/workflows/security.yml` corre en los PR hacia `main` y bloquea el merge si falla alguno de: Ruff, Bandit, pip-audit, pytest, Gitleaks, ShellCheck, Trivy (repo) o Trivy (imágenes console/proxy/bouncer). El job «Puerta de seguridad» agrega los resultados para la regla de rama. Dependabot revisa cada semana pip, Docker y actions.
 
 ---
 
 ## 🔒 Seguridad
 
 - **CSRF** global vía Flask-WTF; header `X-CSRFToken` inyectado en todas las mutaciones HTMX.
-- **Rate limiting** en login (configurable, default 5/hora), setup y reset de contraseña.
-- **RBAC** con decorador `@roles_required` en todas las rutas mutantes.
+- **Rate limiting** en login (configurable, por defecto 10/hora), setup, MFA y reset de contraseña.
+- **RBAC** con decorador `@roles_required` en todas las rutas no públicas, verificado por un test de matriz de permisos.
+- **Setup inicial** solo con la base de datos vacía; recuperación de admin por CLI.
 - **Validación de entrada** en reglas ModSec, directivas Nginx extra y cabeceras HTTP.
 - **Secretos cifrados** en base de datos con Fernet (`WARDNODE_SECRET_KEY`).
 - **TOTP 2FA** opcional por usuario.
-- **Socket Unix** con doble capa de validación para comandos privilegiados del host.
+- **Socket Unix** con doble capa de validación y guardas anti-bloqueo para comandos privilegiados del host.
 - **CrowdSec safe-IPs**: cinco capas de protección antes de ejecutar un ban.
 - **Backups**: zip AES-256, checksums SHA-256, anti zip-bomb, validación de cabecera Alembic en restore.
 
-Ver [`SECURITY.md`](SECURITY.md) para la línea base de seguridad completa.
+Ver [`docs/security-baseline.md`](docs/security-baseline.md) para la línea base de seguridad completa.
 
 ---
 
@@ -615,5 +665,5 @@ Documentación de referencia en el repositorio:
 | [`docs/frontend-guidelines.md`](docs/frontend-guidelines.md) | Guía de desarrollo frontend (HTMX + Alpine.js) |
 | [`docs/testing-strategy.md`](docs/testing-strategy.md) | Estrategia de tests |
 | [`docs/adr/`](docs/adr/) | Registros de decisiones de arquitectura (ADR 0001–0004) |
+| [`host-agent/README.md`](host-agent/README.md) | Agente WF del host: instalación y comandos |
 | [`CHANGELOG.md`](CHANGELOG.md) | Historial de cambios por versión |
-| [`SECURITY.md`](SECURITY.md) | Política de seguridad y reporte de vulnerabilidades |
