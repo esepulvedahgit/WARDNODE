@@ -44,6 +44,120 @@ def test_setup_closes_after_admin_exists(client, user_factory):
     assert "/auth/login" in response.headers["Location"]
 
 
+def _setup_attempt(client, email="evil@example.com"):
+    return client.post(
+        "/auth/setup",
+        data={
+            "name": "Evil",
+            "email": email,
+            "password": "Evil-Passw0rd!",
+            "password_confirm": "Evil-Passw0rd!",
+        },
+    )
+
+
+def test_setup_stays_closed_when_no_active_admin(app, client, user_factory):
+    """P2: con el único admin desactivado, /auth/setup no debe reabrirse."""
+    from app.extensions import db
+
+    admin = user_factory(role=ROLE_ADMIN)
+    user_factory(email="reader@example.com", role=ROLE_READER)
+    admin.is_active = False
+    db.session.commit()
+
+    assert "/auth/login" in client.get("/auth/setup").headers["Location"]
+    response = _setup_attempt(client)
+
+    assert response.status_code == 302
+    assert "/auth/login" in response.headers["Location"]
+    assert User.query.filter_by(email="evil@example.com").first() is None
+    assert User.query.filter_by(role=ROLE_ADMIN).count() == 1
+
+
+def test_setup_closed_when_only_non_admin_users_exist(client, user_factory):
+    user_factory(email="operator@example.com", role=ROLE_OPERATOR)
+
+    response = _setup_attempt(client)
+
+    assert "/auth/login" in response.headers["Location"]
+    assert User.query.filter_by(email="evil@example.com").first() is None
+
+
+def test_login_works_for_others_when_no_active_admin(app, client, user_factory):
+    """Sin admin activo, los demás usuarios siguen pudiendo entrar
+    (antes el login redirigía a /auth/setup)."""
+    from app.extensions import db
+
+    admin = user_factory(role=ROLE_ADMIN)
+    user_factory(email="operator@example.com", role=ROLE_OPERATOR)
+    admin.is_active = False
+    db.session.commit()
+
+    assert client.get("/auth/login").status_code == 200
+    response = client.post(
+        "/auth/login",
+        data={"email": "operator@example.com", "password": "ChangeMe12345!"},
+    )
+    assert "/proxy/" in response.headers["Location"]
+
+
+def test_setup_is_audited(app, client):
+    from app.models import AuditLog
+
+    client.post(
+        "/auth/setup",
+        data={
+            "name": "Admin",
+            "email": " Admin@Example.com ",
+            "password": "ChangeMe12345!",
+            "password_confirm": "ChangeMe12345!",
+        },
+    )
+    _setup_attempt(client)
+
+    entries = AuditLog.query.filter_by(action="auth.setup_admin").order_by(AuditLog.id).all()
+    assert [(e.resource_name, e.status, e.severity) for e in entries] == [
+        ("admin@example.com", "success", "critical"),
+        ("evil@example.com", "failure", "warning"),
+    ]
+
+
+def test_cli_create_admin_recovers_access(app, user_factory):
+    from app.extensions import db
+    from app.models import AuditLog
+
+    admin = user_factory(role=ROLE_ADMIN)
+    admin.is_active = False
+    db.session.commit()
+
+    runner = app.test_cli_runner()
+    result = runner.invoke(args=[
+        "create-admin", "--email", "Rescue@Example.com", "--name", "Rescue",
+        "--password", "Rescue-Passw0rd!",
+    ])
+
+    assert result.exit_code == 0, result.output
+    rescue = User.query.filter_by(email="rescue@example.com").one()
+    assert rescue.role == ROLE_ADMIN and rescue.is_active
+    assert AuditLog.query.filter_by(action="auth.cli_create_admin").count() == 1
+
+
+@pytest.mark.parametrize("email,password,error", [
+    ("admin@example.com", "Rescue-Passw0rd!", "Ya existe"),
+    ("new@example.com", "corta", "no cumple"),
+])
+def test_cli_create_admin_rejects_invalid_input(app, user_factory, email, password, error):
+    user_factory(role=ROLE_ADMIN)
+
+    result = app.test_cli_runner().invoke(args=[
+        "create-admin", "--email", email, "--name", "X", "--password", password,
+    ])
+
+    assert result.exit_code != 0
+    assert error in result.output
+    assert User.query.count() == 1
+
+
 def test_admin_can_create_users(client, login_as):
     login_as(ROLE_ADMIN)
 

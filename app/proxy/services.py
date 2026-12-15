@@ -16,11 +16,13 @@ from flask import current_app
 
 from app.extensions import db
 from app.models import (
+    AppConfig,
     BotProtectionConfig,
     RuleCategory,
     Site,
     SiteRuleSetting,
     TrafficPolicy,
+    WafRuleExclusion,
 )
 from app.proxy.catalog import DEFAULT_RULE_CATEGORIES
 from app.proxy.nginx_extra import ensure_site_nginx_extra_config
@@ -75,6 +77,64 @@ def sync_site_rule_settings(site: Site) -> None:
                 )
             )
     db.session.commit()
+
+
+# CRS 920350 «Host header is a numeric IP address». En un sitio publicado por
+# IP todas las peticiones legítimas llevan la IP como Host, así que la regla
+# marcaría cada una sin aportar nada. Se excluye por defecto en esos sitios
+# como una excepción WAF normal: visible en el detalle del sitio, donde el
+# operador puede desactivarla o eliminarla.
+IP_HOST_RULE_ID = 920350
+IP_HOST_EXCLUSION_COMMENT = (
+    "Automática: el sitio se publica por IP y CRS marcaría cada petición "
+    "(Host numérico). Desactívala si quieres ver esas alertas."
+)
+# Pares «site_id:dominio» ya procesados, para no recrear la excepción si el
+# operador la elimina. Cambiar el sitio a otra IP la vuelve a proponer.
+_IP_HOST_SEEN_KEY = "waf_ip_host_exclusion_seen"
+
+
+def is_ip_host(domain: str | None) -> bool:
+    """True si el nombre del sitio es una dirección IP (v4 o v6, con o sin corchetes)."""
+    try:
+        ipaddress.ip_address((domain or "").strip().strip("[]"))
+    except ValueError:
+        return False
+    return True
+
+
+def ensure_ip_host_exclusion(site: Site) -> bool:
+    """Excluye la regla 920350 la primera vez que un sitio se publica por una IP.
+
+    Se hace una sola vez por par sitio/IP: si el operador desactiva o elimina
+    la excepción, no se vuelve a crear. Tampoco se toca una excepción 920350
+    que ya existiera. Devuelve True si la creó.
+    """
+    if site.id is None or not is_ip_host(site.domain):
+        return False
+    marker = f"{site.id}:{site.domain}"
+    try:
+        seen = set(_json.loads(AppConfig.get(_IP_HOST_SEEN_KEY) or "[]"))
+    except (ValueError, TypeError):
+        seen = set()
+    if marker in seen:
+        return False
+
+    created = False
+    exists = WafRuleExclusion.query.filter_by(
+        site_id=site.id, rule_id=IP_HOST_RULE_ID
+    ).first()
+    if exists is None:
+        db.session.add(WafRuleExclusion(
+            site_id=site.id,
+            rule_id=IP_HOST_RULE_ID,
+            comment=IP_HOST_EXCLUSION_COMMENT,
+            enabled=True,
+        ))
+        created = True
+    seen.add(marker)
+    AppConfig.set(_IP_HOST_SEEN_KEY, _json.dumps(sorted(seen)))  # hace commit
+    return created
 
 
 def ensure_site_bot_protection(site: Site) -> BotProtectionConfig:
@@ -134,6 +194,8 @@ def render_nginx_configs() -> list[Path]:
         ensure_site_security_headers(site)
         ensure_site_nginx_extra_config(site)
         ensure_site_bot_protection(site)
+        if ensure_ip_host_exclusion(site):
+            db.session.refresh(site)
         rendered = _render_site_config(site)
         path = output_dir / f"site-{site.id}-{_safe_name(site.domain)}.conf"
         path.write_text(rendered, encoding="utf-8")

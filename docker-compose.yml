@@ -21,7 +21,9 @@ services:
       - geoip_data:/app/data/geoip
       - /var/run/docker.sock:/var/run/docker.sock
       - /run/wardnode:/app/sockets:rw
-      - ${WARDNODE_PROJECT_DIR:-/home/esepulvedah/wardnode}:${WARDNODE_PROJECT_DIR:-/home/esepulvedah/wardnode}:ro
+      # Datos del agente WF en el host (ruta fija, la crea host-agent/install.sh).
+      # El backup copia de aquí .protected_ports.json.
+      - /opt/wardnode:/opt/wardnode:ro
       - modsecurity_logs:/var/log/modsec:ro
       - backups:/app/data/backups
       - log-archives:/app/data/log-archives

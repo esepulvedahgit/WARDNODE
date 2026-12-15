@@ -4,7 +4,9 @@
 #   [1/3] Carga las imágenes propias desde los tarballs (si están presentes).
 #          En pipelines CD/registry sin tarballs, este paso se omite limpiamente.
 #   [2/3] Precarga las imágenes de terceros (OBS + CrowdSec).
-#   [3/3] Levanta el stack COMPLETO de una vez: console, proxy, db, redis,
+#   [3/3] Comprueba que 80/443/5000 no los ocupe nada ajeno a WardNode (si es
+#          así, se detiene sin tocar nada: libéralos con scripts/free-ports.sh)
+#          y levanta el stack COMPLETO de una vez: console, proxy, db, redis,
 #          docker-proxy, alloy, loki, prometheus, nginx-exporter, grafana,
 #          crowdsec y crowdsec-bouncer. Ningún contenedor se levanta desde el
 #          panel; lo único que se activa desde la consola es WardNode WF (agente
@@ -90,7 +92,7 @@ _check_env_var() {
   local var="$1"
   local val
   val=$(grep -E "^${var}=" "$ENV_FILE" 2>/dev/null | cut -d= -f2- | tr -d '"'"'"' ')
-  if [ -z "$val" ] || echo "$val" | grep -qiE "^(CAMBIAR|change-me|placeholder|YOUR_|TU_|<|>)"; then
+  if [ -z "$val" ] || grep -qiE "^(CAMBIAR|change-me|placeholder|YOUR_|TU_|<|>)" <<< "$val"; then
     echo "ERROR: '$var' no está definida o sigue con valor de ejemplo en '$ENV_FILE'." >&2
     echo "       Edita el archivo antes de desplegar." >&2
     return 1
@@ -155,6 +157,13 @@ if [ ! -e "$SSH_AUTH_LOG" ]; then
   echo "    Creado $SSH_AUTH_LOG vacío (CrowdSec también lee SSH desde journald)."
 fi
 
+echo "==> [3/3] Comprobando los puertos 80, 443 y 5000..."
+if ! bash "$SCRIPT_DIR/scripts/free-ports.sh" --check; then
+  echo "ERROR: el proxy WAF (80/443) y la consola (5000) no podrían arrancar." >&2
+  echo "       Libera los puertos con: sudo bash scripts/free-ports.sh" >&2
+  exit 1
+fi
+
 echo "==> [3/3] Levantando el stack completo (incluye Grafana y CrowdSec)..."
 dc up -d
 
@@ -190,8 +199,10 @@ fi
 echo ""
 echo "=========================================================================="
 echo "Listo."
-echo "  Consola: http://<ip-del-vps>:5000"
-echo "  Primera visita → /auth/setup para crear el administrador inicial."
+echo "  Consola: http://<ip-del-vps>:5000   ·   Proxy WAF: puertos 80/443"
+echo "  Instalación nueva → /auth/setup para crear el administrador inicial"
+echo "  (solo disponible mientras no exista ningún usuario)."
+echo "  Sin acceso de admin → docker compose -f $COMPOSE_FILE exec console flask create-admin"
 echo ""
 echo "  Todos los contenedores están corriendo: OBS (Alloy, Loki, Prometheus,"
 echo "  Grafana) y CrowdSec (daemon + bouncer) arrancan con el stack y se"

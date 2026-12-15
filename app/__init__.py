@@ -206,6 +206,32 @@ def create_app(config_object: type[Config] | None = None) -> Flask:
             return None
         return user
 
+    import click
+
+    @app.cli.command("create-admin")
+    @click.option("--email", prompt="Correo")
+    @click.option("--name", prompt="Nombre")
+    @click.password_option("--password", prompt="Contraseña")
+    def create_admin_command(email, name, password):
+        """Crea un admin desde el servidor (recuperación si no queda admin activo).
+
+        /auth/setup solo se abre con la base de datos vacía; este comando es
+        la vía para recuperar el acceso de administración.
+        """
+        from app.audit.helpers import log_audit
+        from app.auth.password_policy import password_errors
+        from app.auth.services import create_user
+
+        email = email.strip().lower()
+        if (faltan := password_errors(password)):
+            raise click.ClickException("La contraseña no cumple: " + ", ".join(faltan).lower() + ".")
+        if models.User.query.filter_by(email=email).first() is not None:
+            raise click.ClickException(f"Ya existe un usuario con el correo {email}.")
+        user = create_user(email=email, name=name, password=password, role=models.ROLE_ADMIN)
+        log_audit("auth.cli_create_admin", resource_type="auth", resource_name=user.email,
+                  severity="critical", actor_email="cli")
+        click.echo(f"Admin {user.email} creado.")
+
     @app.cli.command("reap-reset-tokens")
     def reap_reset_tokens_command():
         """Elimina tokens de recuperación de contraseña usados o expirados."""
@@ -224,8 +250,6 @@ def create_app(config_object: type[Config] | None = None) -> Flask:
             f"{result['secrets']} secreto(s) cifrado(s) eliminado(s), "
             f"{result['totp']} 2FA restablecido(s)."
         )
-
-    import click
 
     @app.cli.command("backup-create")
     def backup_create_command():

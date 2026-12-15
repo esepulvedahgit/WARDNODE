@@ -3,12 +3,12 @@ from flask_login import current_user
 
 from app.extensions import limiter
 from app.main import bp
-from app.auth.services import admin_exists
+from app.auth.services import setup_completed
 
 
 @bp.get("/")
 def index():
-    if not admin_exists():
+    if not setup_completed():
         return redirect(url_for("auth.setup_admin"))
     if current_user.is_authenticated:
         return redirect(url_for("proxy.dashboard"))
