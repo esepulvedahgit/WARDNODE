@@ -317,10 +317,9 @@ if [[ -f "$ENV_FILE" ]]; then
   else
     ENV_EXISTED=true
     # Solo actualizar las variables que dependen del dominio/IP ingresados ahora
-    info "Conservando secretos existentes. Actualizando dominio, IP y rutas..."
+    info "Conservando secretos existentes. Actualizando dominio e IP..."
     set_env "PUBLIC_BASE_URL"      "https://${DOMAIN}"
     set_env "TRUSTED_HOSTS"        "${DOMAIN},${PUBLIC_IP},${PUBLIC_IP}:5000"
-    set_env "WARDNODE_PROJECT_DIR" "${PROJECT_DIR}"
     ok "Variables de dominio actualizadas en ${ENV_FILE}."
   fi
 fi
@@ -353,7 +352,6 @@ if [[ "$ENV_EXISTED" == "false" ]]; then
   # Desactivar cookie segura inicialmente: el acceso es por HTTP (IP:5000)
   # hasta que el dominio tenga TLS. Ver PASO 4 al final del deploy.
   set_env "SESSION_COOKIE_SECURE"   "false"
-  set_env "WARDNODE_PROJECT_DIR"    "${PROJECT_DIR}"
 
   chmod 600 "$ENV_FILE"
   ok "Secretos generados y guardados en ${ENV_FILE} (modo 600)."

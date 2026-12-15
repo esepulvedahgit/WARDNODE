@@ -21,7 +21,9 @@ services:
       - proxy_generated:/app/generated/nginx
       - geoip_data:/app/data/geoip
       - /run/wardnode:/app/sockets:rw
-      - ${WARDNODE_PROJECT_DIR:-/opt/wardnode}:${WARDNODE_PROJECT_DIR:-/opt/wardnode}:ro
+      # Datos del agente WF en el host (ruta fija, la crea host-agent/install.sh).
+      # El backup copia de aquí .protected_ports.json.
+      - /opt/wardnode:/opt/wardnode:ro
       - obs_alloy_config:/tmp/obs/alloy
       - obs_loki_config:/tmp/obs/loki
       - obs_prometheus_config:/tmp/obs/prometheus

@@ -608,7 +608,6 @@ El aprovisionamiento de certificados se gestiona desde la interfaz web de la con
 | `GRAFANA_ADMIN_PASSWORD` | `wardnode` en dev; obligatoria en `.env.prod` | Contraseña del admin de Grafana |
 | `GRAFANA_DB_USER` | `""` (`grafana_ro` en la plantilla) | Usuario de solo lectura de Grafana en PostgreSQL |
 | `GRAFANA_DB_PASSWORD` | `""` | Contraseña del usuario de solo lectura de Grafana |
-| `WARDNODE_PROJECT_DIR` | `/opt/wardnode` (VPS) | Ruta absoluta al proyecto en el host, montada en la consola |
 
 Ver `.env.example` y `.env.prod.example` para la lista completa con comentarios.
 
